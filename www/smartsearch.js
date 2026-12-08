@@ -12,7 +12,11 @@
     if (/داخل صندوق|در صندوق|صندوق/.test(s)) return 'box';
     if (/خرج شده|خرجشده/.test(s)) return 'spent';
     if (/برگشت|برگشتی/.test(s)) return 'bounced';
-    if (/پاس شده|پاسشده|وصول شده/.test(s)) return 'cleared';
+    if (/پاس نشده|وصول نشده/.test(s)) return 'open';
+    if (/واگذار به بانک|در بانک/.test(s)) return 'bank';
+    if (/عودت|عودتی/.test(s)) return 'returned';
+    if (/باطل/.test(s)) return 'cancelled';
+    if (/پاس شده|پاسشده|وصول شده|وصولشده/.test(s)) return 'cleared';
     if (/صادر شده|صادره/.test(s)) return 'issued';
     return '';
   };
@@ -30,23 +34,44 @@
     if (big) return {rial:Number(big[1])*(big[2]==='ریال'?1:big[2]?10:C.unit==='toman'?10:1), term:big[0]};
     return null;
   };
-  function parse(q) {
-    const s = String(q||'').trim(), en = C.toEn(s);
-    const amount = amountFrom(s), date = exactDate(s);
-    let clean = en;
-    if (amount) clean = clean.replace(amount.term,' ');
-    if (date) clean = clean.replace(/(?:1[34]\d{2}|20\d{2})[\/\-.]\d{1,2}[\/\-.]\d{1,2}/,' ');
-    const words = C.sTokens(clean).filter(t=>!FILLER.has(t));
-    const id = (en.match(/\b\d{4,16}\b/)||[])[0] || '';
-    const mode = /(?:^|\s)چک(?:\s|$)|چکها|چکهای|سریال چک|سررسید/.test(C.norm(s)) ? 'cheques' : /هزینه|اجاره|قبض/.test(C.norm(s))?'expenses':/فاکتور/.test(C.norm(s))?'invoices':/تراکنش|رسید|پرداخت|دریافت|واریز/.test(C.norm(s))?'tx':'';
-    const status = stateWords(s);
-    const threshold = /بالای|بیشتر از/.test(C.norm(s)) ? 'gt' : /کمتر از|زیر/.test(C.norm(s)) ? 'lt' : /حدود|نزدیک/.test(C.norm(s)) ? 'near' : 'eq';
-    return {words, amount:amount && amount.rial, date, mode, status, threshold, id, raw:en};
+  function parse(q, o) {
+    const s = String(q||'').trim(), en = C.toEn(s), n = C.norm(s);
+    const mode = /(?:^|\s)چک(?:\s|$)|چکها|چکهای|سریال چک|سررسید|چکای/.test(n) ? 'cheques' : /هزینه|اجاره|قبض/.test(n)?'expenses':/فاکتور/.test(n)?'invoices':/تراکنش|رسید|پرداخت|دریافت|واریز/.test(n)?'tx':'';
+    const ident = /(?:شماره(?:\s+(?:چک|فاکتور|کارت|حساب|موبایل|تلفن))?|سریال|imei|ایمی|بارکد|کد|کارت|شبا)\s*[:：]?\s*([0-9]{3,26})(?![0-9])/i.exec(en);
+    const rawQuery=ident?en.replace(ident[0],' '):en;
+    const moneyRange=/بین\s+(\d+(?:[.٫]\d+)?)\s*(هزار|میلیون|ملیون|میلیارد|ملیارد)?\s*(?:تا|و)\s*(\d+(?:[.٫]\d+)?)\s*(هزار|میلیون|ملیون|میلیارد|ملیارد)?\s*(تومان|تومن|ریال)?/.exec(rawQuery);
+    let band=null;
+    if(moneyRange&&(moneyRange[2]||moneyRange[4]||moneyRange[5])){const scale=moneyRange[5]==='ریال'?1:moneyRange[5]||C.unit==='toman'?10:1;const a=Number(moneyRange[1].replace('٫','.'))*(MILLION[moneyRange[2]||moneyRange[4]]||1)*scale,b=Number(moneyRange[3].replace('٫','.'))*(MILLION[moneyRange[4]||moneyRange[2]]||1)*scale;if(Number.isSafeInteger(a)&&Number.isSafeInteger(b)&&a<=b)band={min:a,max:b};}
+    const U = C.understand(band?rawQuery.replace(moneyRange[0],' '):rawQuery,o), date = exactDate(s);
+    const upcoming = /(?:^|\s)(\d{1,3})\s*روز\s*(?:اینده|بعدی)(?:\s|$)/.exec(n);
+    if(upcoming && +upcoming[1]>0){const today=(o&&o.today)||C.todayISO();U.range={from:today,to:C.addDays(today,+upcoming[1]),label:upcoming[1]+' روز آینده'};}
+    const dateSpan = (en.match(/(?:1[34]\d{2}|20\d{2})[\/.-]\d{1,2}[\/.-]\d{1,2}/g)||[]);
+    if(dateSpan.length===2 && /تا/.test(n)){const from=exactDate(dateSpan[0]),to=exactDate(dateSpan[1]);if(from&&to&&from<=to)U.range={from,to,label:dateSpan.join(' تا ')};}
+    const explicitMoney = /(?:هزار|میلیون|ملیون|میلیارد|ملیارد|تومان|تومن|ریال)/.test(n);
+    const amount = !band && (explicitMoney || /بالای|بیشتر از|کمتر از|زیر|حداقل|حداکثر/.test(n)) ? (U.cond && U.cond.money ? U.cond.v : U.amount != null ? U.amount : (amountFrom(ident?en.replace(ident[0],' '):s)||{}).rial) : null;
+    let clean = U.clean;
+    if(upcoming)clean=clean.replace(/\b\d{1,3}\b/,' ').replace(/اینده|بعدی/g,' ');
+    if(date) clean=clean.replace(/(?:1[34]\d{2}|20\d{2})[ /\-.]\d{1,2}[ /\-.]\d{1,2}/g,' ');
+    const extra = new Set(['و','از','به','تا','با','که','کدوم','کدام','بده','نمایش','لیست','فهرست','چکای','ایمی','imei','بارکد','کد','کارت','شبا','شماره','پاس','وصول','برگشت','برگشتی','صادر','صادره','خرجشده','پاسشده','وصولشده','دریافتی','پرداختی','عودتی','باطل','نشده','واگذار','عودت','گذشته','پیش','روز','هفته','اخیر','بعدی','اینده','ثبت','نشون','شده']);
+    const words = C.sTokens(clean).filter(t=>!FILLER.has(t)&&!extra.has(t));
+    const id = ident ? ident[1] : (!explicitMoney && !date && !U.range ? (en.match(/\b\d{4,26}\b/)||[])[0]||'' : '');
+    const status = mode==='cheques' ? stateWords(s) || (upcoming?'open':'') : '';
+    const threshold = /حداقل|بیشتر یا مساوی/.test(n)?'ge':/حداکثر|کمتر یا مساوی/.test(n)?'le':/بالای|بیشتر از|بالاتر از/.test(n)?'gt':/کمتر از|زیر|پایینتر از/.test(n)?'lt':/حدود|نزدیک/.test(n)?'near':'eq';
+    const direction = mode==='cheques' ? (/دریافتی/.test(n)?'receive':/پرداختی/.test(n)?'pay':'') : '';
+    const type = mode==='invoices' ? (/فروش/.test(n)?'sale':/خرید/.test(n)?'purchase':'') : mode==='tx' ? (/دریافت|واریز/.test(n)?'receipt':/پرداخت/.test(n)?'payment':'') : '';
+    return {words, amount:amount===false||amount==null?null:amount, band, date:dateSpan.length===2&&U.range?'':date, range:dateSpan.length===2&&U.range?U.range:date?null:U.range, mode,status,threshold,id,identifier:!!ident,idLabel:ident?ident[0].replace(/[0-9]+$/,'').trim():'',serialOnly:!!ident&&/سریال|imei|ایمی/i.test(ident[0])&&mode!=='cheques',direction,type,raw:en};
   }
+  const dateOK = (p,...dates) => !p.date&&!p.range || dates.some(d=>d && (p.date?d===p.date:(!p.range.from||d>=p.range.from)&&(!p.range.to||d<=p.range.to)));
+  const checkOK = (c,p) => (!p.status || (p.status==='cleared'?['cleared','paid'].includes(c.state):p.status==='open'?['box','bank','spent','issued'].includes(c.state):c.state===p.status)) && (!p.direction||c.direction===p.direction) && dateOK(p,...(/سررسید|روز آینده|روز بعدی/.test(p.raw)?[c.dueDate]:/تاریخ ثبت/.test(p.raw)?[c.date]:[c.date,c.dueDate])) && matchAmount(c.amount,p);
+  const idOK=(p,...fields)=>!p.identifier||fields.some(v=>C.toEn(String(v||'')).replace(/\D/g,'').includes(p.id));
+  const personIdOK=(p,x)=>idOK(p,x.code,x.phone)||(p.identifier&&C.entityGuard&&C.entityGuard.personScore(x,p.id)>=900);
   const matchAmount = (a, p) => {
+    if(p.band)return Number.isFinite(+a)&&Math.abs(+a)>=p.band.min&&Math.abs(+a)<=p.band.max;
     if (p.amount == null) return true;
     if (!Number.isFinite(+a)) return false;
     const v=Math.abs(+a), q=p.amount;
+    if (p.threshold==='ge') return v>=q;
+    if (p.threshold==='le') return v<=q;
     if (p.threshold==='gt') return v>q;
     if (p.threshold==='lt') return v<q;
     if (p.threshold==='near') return Math.abs(v-q) <= Math.max(1,q*.1);
@@ -61,9 +86,9 @@
   };
   const numTail = (txt,id) => id.length>=4 && C.toEn(String(txt||'')).replace(/\D/g,'').endsWith(id);
   function find(st, query, o) {
-    o=o||{}; const p=parse(query), max=Math.min(100,Math.max(1,o.limit||12)), active=!!String(query||'').trim();
-    const out={people:[],products:[],invoices:[],cheques:[],expenses:[],tx:[],accounts:[],parsed:p};
-    if (!active) return out;
+    o=o||{}; const p=parse(query,o), max=Math.min(100,Math.max(1,o.limit||12)), active=!!String(query||'').trim();
+    const out={people:[],products:[],invoices:[],cheques:[],expenses:[],tx:[],accounts:[],parsed:p,counts:{},sums:{}};
+    if (!active || (!p.mode&&!p.words.length&&!p.identifier&&!p.range&&!p.date&&p.amount==null&&!p.band)) return out;
     const pe=new Map((st.people||[]).map(x=>[x.id,x])); const pr=new Map((st.products||[]).map(x=>[x.id,x]));
     const person=id=>{ const x=pe.get(id); return x?[x.name,x.code||'',x.phone||''].join(' '):''; };
     const rank=(arr,kind,fn)=>{
@@ -73,45 +98,47 @@
         a.push({item:x,score:r});
       }
       a.sort((a,b)=>b.score-a.score || (String(b.item.date||'').localeCompare(String(a.item.date||''))) || (b.item.id||0)-(a.item.id||0));
+      out.counts[kind]=a.length;
+      if(kind==='invoices')out.sums[kind]=a.reduce((n,x)=>n+C.invoiceTotals(x.item).total,0);
+      else if(['cheques','expenses','tx'].includes(kind))out.sums[kind]=a.reduce((n,x)=>n+(Number(x.item.amount)||0),0);
       out[kind]=a.slice(0,max).map(x=>x.item);
     };
     // Domain-specific words don't accidentally exclude records: querying "چک ملت" focuses on cheques.
-    const only=kind=>!p.mode || p.mode===kind;
-    if (only('cheques')) rank(st.cheques,'cheques',c=>{
-      if (p.status && c.state!==p.status) return 0;
-      if (p.date && c.date!==p.date && c.dueDate!==p.date) return 0;
-      if (!matchAmount(c.amount,p)) return 0;
+    const only=kind=>p.serialOnly?kind==='invoices':!p.mode || p.mode===kind;
+    if (only('cheques') && (!p.identifier || p.mode==='cheques' || /چک/.test(p.raw))) rank(st.cheques,'cheques',c=>{
+      if (!checkOK(c,p)||!idOK(p,c.serial)) return 0;
       const txt=[c.serial,c.bank,c.branch,c.drawer,c.title,c.note,person(c.personId),c.dueDate,C.isoToJalali(c.dueDate||''),c.date].join(' ');
       const sc=matchText(txt,p);
       return sc || (p.id && numTail(c.serial,p.id)?2: p.words.length?0:1);
     });
     if (only('expenses')) rank(st.expenses,'expenses',e=>{
-      if (p.date&&e.date!==p.date||!matchAmount(e.amount,p))return 0;
+      if (p.identifier || !dateOK(p,e.date)||!matchAmount(e.amount,p))return 0;
       return matchText([e.title,e.category,e.note,e.date].join(' '),p);
     });
     if (only('tx')) rank(st.tx,'tx',t=>{
-      if(p.date&&t.date!==p.date||!matchAmount(t.amount,p))return 0;
+      if(p.identifier || !dateOK(p,t.date)||!matchAmount(t.amount,p)||(p.type&&t.type!==p.type))return 0;
       return matchText([person(t.personId),t.desc,t.note,t.method,t.type,t.date].join(' '),p);
     });
     if (only('invoices')) rank(st.invoices,'invoices',i=>{
-      const serialTerm = C.serialQuery(query);
+      if (!dateOK(p,i.date)||(p.type&&i.type!==p.type)||!matchAmount(C.invoiceTotals(i).total,p)) return 0;
+      const serialTerm = p.amount==null&&!p.band&&(!p.identifier||p.serialOnly) ? C.serialQuery(query) : '';
       // Serial numbers are stored in invoice line notes; partial IMEI is not an amount.
       if (serialTerm && (i.items||[]).some(l => C.extractSerials(l.note).some(sn => C.serialMatches(sn, serialTerm)))) return 10;
-      if (p.date&&i.date!==p.date||!matchAmount(C.invoiceTotals(i).total,p))return 0;
+      if(p.serialOnly || (p.identifier && p.mode!=='invoices') || !idOK(p,i.no)) return 0;
       const txt=[i.no,i.note,i.date,person(i.personId),(i.items||[]).map(l=>[(pr.get(l.productId)||{}).name,l.note].join(' ')).join(' ')].join(' ');
       const s=matchText(txt,p); return s || (p.id && numTail(i.no,p.id)?2:0);
     });
-    if (!p.mode) {
-      rank(st.people,'people',x=>matchText([x.name,x.code,x.phone,x.note].join(' '),p));
-      rank(st.products,'products',x=>matchText([x.name,x.sku,x.barcode,C.catOf(x)].join(' '),p));
-      rank(st.accounts,'accounts',x=>matchText([x.name,x.bank,x.owner,x.card,x.accNo,x.sheba,x.branch].join(' '),p) || (p.id && [x.card,x.accNo,x.sheba].some(v=>numTail(v,p.id)) ? 2:0));
+    if (!p.serialOnly && !p.mode && (p.amount==null&&!p.band&&!p.date&&!p.range)) {
+      if(!p.identifier || !/بارکد|کارت|شبا|حساب/.test(p.idLabel)) rank(st.people,'people',x=>!personIdOK(p,x)?0:C.entityGuard && !p.amount&&!p.range&&!p.date ? C.entityGuard.personScore(x,query) || matchText([x.name,x.code,x.phone,x.note].join(' '),p) : matchText([x.name,x.code,x.phone,x.note].join(' '),p));
+      if(!p.identifier || !/موبایل|تلفن|کارت|شبا|حساب/.test(p.idLabel)) rank(st.products,'products',x=>!idOK(p,x.sku,x.barcode)?0:matchText([x.name,x.sku,x.barcode,C.catOf(x)].join(' '),p));
+      if(!p.identifier || !/موبایل|تلفن|بارکد/.test(p.idLabel)) rank(st.accounts,'accounts',x=>!idOK(p,x.card,x.accNo,x.sheba)?0:matchText([x.name,x.bank,x.owner,x.card,x.accNo,x.sheba,x.branch].join(' '),p) || (p.id && [x.card,x.accNo,x.sheba].some(v=>numTail(v,p.id)) ? 2:0));
     }
     return out;
   }
   C.smartFind=find; C.smartParseSearch=parse;
   C.smartChequeMatch = (c,query,personName) => {
     const p=parse(query); if(!p.raw.trim())return true;
-    if(p.status && c.state !== p.status || p.date && c.date!==p.date && c.dueDate!==p.date || !matchAmount(c.amount,p))return false;
+    if(!checkOK(c,p)||!idOK(p,c.serial))return false;
     const txt=[c.serial,c.bank,c.branch,c.drawer,c.title,c.note,personName||'',c.date,c.dueDate,c.dueDate?C.isoToJalali(c.dueDate):''].join(' ');
     return !!matchText(txt,p) || !!(p.id && numTail(c.serial,p.id));
   };
@@ -120,10 +147,10 @@
     const n=C.norm(query);
     if (/\b(?:sale|sell)\b|فروش/.test(n) && !String(i.type).startsWith('sale')) return false;
     if (/\b(?:buy|purchase)\b|خرید/.test(n) && !String(i.type).startsWith('purchase')) return false;
-    if(p.date && p.date!==i.date)return false;
-    const serialTerm = C.serialQuery(query);
+    if(!dateOK(p,i.date)||!matchAmount(C.invoiceTotals(i).total,p))return false;
+    const serialTerm = p.amount==null&&!p.band&&(!p.identifier||p.serialOnly) ? C.serialQuery(query) : '';
     if (serialTerm && (i.items||[]).some(l => C.extractSerials(l.note).some(sn => C.serialMatches(sn,serialTerm)))) return true;
-    if(!matchAmount(C.invoiceTotals(i).total,p))return false;
+    if(p.serialOnly || !idOK(p,i.no)) return false;
     const person=(st.people||[]).find(x=>x.id===i.personId)||{};
     const txt=[i.no,i.note,i.date,person.name,person.code,person.phone,(i.items||[]).map(l=>{
       const prod=(st.products||[]).find(x=>x.id===l.productId)||{};
@@ -133,9 +160,9 @@
   };
   C.smartExpenseMatch = (e,query) => {
     const p=parse(query); if(!p.raw.trim())return true;
-    if(p.date && p.date!==e.date || !matchAmount(e.amount,p))return false;
+    if(!dateOK(p,e.date) || !matchAmount(e.amount,p))return false;
     return !!matchText([e.title,e.category,e.note,e.date].join(' '),p);
   };
-  C.smartMatchRecord = (txt,q) => { const p=parse(q); return matchText(txt,p)>0 || !!(p.id && numTail(txt,p.id)); };
+  C.smartMatchRecord = (txt,q) => { const p=parse(q); return (!p.identifier || idOK(p,txt)) && matchText(txt,p)>0 || !!(p.id && numTail(txt,p.id)); };
   if(typeof module!=='undefined'&&module.exports)module.exports=C;
 })(typeof window!=='undefined'?window:globalThis);

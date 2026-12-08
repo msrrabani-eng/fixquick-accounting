@@ -44,6 +44,8 @@ jobs:
           node tests/vol043.test.js
           node tests/vol044.test.js
           node tests/vol045.test.js
+          node tests/local_stock_edit.test.js
+          node tests/local_smart_upgrade.test.js
 
       - name: Install Capacitor (exact versions from package-lock.json)
         run: |
@@ -131,6 +133,11 @@ jobs:
       - name: Verify clean accounting APK and retained permissions
         run: |
           AAPT=$(ls "$ANDROID_HOME"/build-tools/*/aapt | sort -V | tail -1)
+          "$AAPT" dump badging FixQuick-Accounting.apk > apk-badging.txt
+          EXPECTED_CODE=$((100000 + ${{ github.run_number }}))
+          PACKAGE_LINE=$(sed -n '1p' apk-badging.txt)
+          printf '%s\n' "$PACKAGE_LINE"
+          [[ "$PACKAGE_LINE" == "package: name='ir.fixquick.accounting' versionCode='$EXPECTED_CODE' versionName='$APP_VER'"* ]]
           "$AAPT" dump permissions FixQuick-Accounting.apk | tee apk-permissions.txt
           if grep -qiE 'RECORD_AUDIO|FOREGROUND_SERVICE_MICROPHONE' apk-permissions.txt; then echo 'Unexpected microphone permission'; exit 1; fi
           python3 - <<'PY'

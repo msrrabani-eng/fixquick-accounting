@@ -1,6 +1,6 @@
 /* Pages, forms and actions */
 'use strict';
-const UI = { peopleQ: '', chqQ: '', expenseQ: '', acctQ: '', peopleF: 'all', invQ: '', invF: 'all', prodQ: '', prodCat: '', pickCat: '', stockTab: 'reorder', searchQ: '', chqTab: 'open', rep: 'mtd', repTab: 'sum', repPSort: 'debit_desc', repGSort: 'rev', repPQ: '', limRep: 60, repFrom: null, repTo: null, stmtFrom: null, stmtTo: null, showArchived: false, limPeople: 150, limInv: 100, limProd: 100, limChq: 150, limLedger: 200, limAcct: 150, limExp: 150, acctRange: 'mtd', accView: 'tb', moreRep: 'daily' };
+const UI = { archiveQ: '', moreQ: '', limArchive: 150, peopleQ: '', chqQ: '', expenseQ: '', acctQ: '', peopleF: 'all', invQ: '', invF: 'all', prodQ: '', prodCat: '', pickCat: '', stockTab: 'reorder', searchQ: '', chqTab: 'open', rep: 'mtd', repTab: 'sum', repPSort: 'debit_desc', repGSort: 'rev', repPQ: '', limRep: 60, repFrom: null, repTo: null, stmtFrom: null, stmtTo: null, limPeople: 150, limInv: 100, limProd: 100, limChq: 150, limLedger: 200, limAcct: 150, limExp: 150, acctRange: 'mtd', accView: 'tb', moreRep: 'daily' };
 // long lists show the first N rows; «نمایش بیشتر» adds more (keeps phones fast with thousands of records)
 function moreBtn(k, shown, total) { return total > shown ? '<button class="btn ghost" data-act="more" data-k="' + k + '">نمایش بیشتر (' + fa(shown) + ' از ' + fa(total) + ')</button>' : ''; }
 const today = () => Core.todayISO();
@@ -84,21 +84,33 @@ function invRow(i, q) {
 
 /* ─────────── PEOPLE ─────────── */
 function pagePeople() {
-  const b = Core.balances(S), rawQ = Core.toEn(UI.peopleQ).trim().toLowerCase(), debtorQuery = /بدهکار/.test(rawQ), creditorQuery = /طلبکار|بستانکار/.test(rawQ), q = rawQ.replace(/بدهکار(?:ان|ها|های)?|طلبکار(?:ان|ها|های)?|بستانکار(?:ان|ها|های)?/g, '').trim();
-  let list = S.people.filter(p => UI.showArchived ? p.archived : !p.archived);
-  if (q) list = list.filter(p => matchQ(p.name + ' ' + p.phone + ' ' + (p.note || '') + ' ' + (p.code || ''), q));
-  if (debtorQuery) list = list.filter(p => b[p.id] > 0); if (creditorQuery) list = list.filter(p => b[p.id] < 0);
-  const rg = rangeOf('people'), mv = rg.on ? Core.peopleMoves(S, rg.from, rg.to) : null; if (rg.on) { const at = Core.balancesAt(S, rg.to); Object.keys(b).forEach(k => { b[k] = at[k] || 0; }); list = list.filter(p => mv[p.id]); }
-  if (UI.peopleF === 'debit') list = list.filter(p => b[p.id] > 0); else if (UI.peopleF === 'credit') list = list.filter(p => b[p.id] < 0); else if (UI.peopleF === 'zero') list = list.filter(p => !b[p.id]);
-  list.sort((x, y) => UI.peopleF === 'debit' ? b[y.id] - b[x.id] : UI.peopleF === 'credit' ? b[x.id] - b[y.id] : (q ? Core.matchScore(y.name + ' ' + (y.code || '') + ' ' + (y.phone || ''), q) - Core.matchScore(x.name + ' ' + (x.code || '') + ' ' + (x.phone || ''), q) : 0) || faCmp(x.name, y.name));
+  const b = Core.balances(S), q = UI.peopleQ.trim(), searching = !!q;
+  const scores = new Map();
+  let list = S.people.filter(p => searching || !p.archived);
+  if (searching) list = list.filter(p => {const score=Core.entityGuard.personScore(p,q);scores.set(p.id,score);return score>0;});
+  const rg = searching ? {on:false} : rangeOf('people'), mv = rg.on ? Core.peopleMoves(S, rg.from, rg.to) : null; if (rg.on) { const at = Core.balancesAt(S, rg.to); Object.keys(b).forEach(k => { b[k] = at[k] || 0; }); list = list.filter(p => mv[p.id]); }
+  if (!searching) { if (UI.peopleF === 'debit') list = list.filter(p => b[p.id] > 0); else if (UI.peopleF === 'credit') list = list.filter(p => b[p.id] < 0); else if (UI.peopleF === 'zero') list = list.filter(p => !b[p.id]); }
+  list.sort((x,y) => (searching ? scores.get(y.id)-scores.get(x.id)||Number(!!x.archived)-Number(!!y.archived) : UI.peopleF === 'debit' ? b[y.id]-b[x.id] : UI.peopleF === 'credit' ? b[x.id]-b[y.id] : 0)||faCmp(x.name,y.name));
   const rp = rg.on ? Object.values(b).reduce((o, v) => { if (v > 0) o.receivable += v; else o.payable -= v; return o; }, { receivable: 0, payable: 0 }) : Core.receivablePayable(S);
   let h = can('balances') ? '<div class="stats">' + stat('جمع طلب‌های من' + (rg.on ? ' تا ' + fmtDate(rg.to || today()) : ''), fmt(rp.receivable), rp.receivable ? 'debit' : 'zero') + stat('جمع بدهی‌های من' + (rg.on ? ' تا ' + fmtDate(rg.to || today()) : ''), fmt(rp.payable), rp.payable ? 'credit' : 'zero') + '</div>' : '';
   h += '<div class="toolbar ptools"><button class="btn blue sm" data-act="openImport" data-k="people">' + ico('file') + 'ورود فهرست با مانده</button><button class="btn ghost sm" data-act="bulkPeople">' + ico('listplus') + 'افزودن چند شخص</button></div>';
-  h += sbox('people-q', 'peopleQ', 'جستجوی نام یا تلفن…', UI.peopleQ) + rangeBar('people') + (rg.on ? '<p class="hint">' + fa(list.length) + ' شخص در این بازه حساب داشته‌اند؛ مانده‌ها تا پایان بازه است.</p>' : '') + chips('peopleF', UI.peopleF, [['all', 'همه'], ['debit', 'طلب من'], ['credit', 'بدهی من'], ['zero', 'تسویه']]);
-  h += list.length ? '<div class="card flush">' + list.slice(0, UI.limPeople).map(p => '<button class="row ui2-person-row" data-act="go" data-h="#/person/' + p.id + '"><i class="ui2-person-icon">' + ico('user') + '</i><span><b>' + esc(p.name) + '</b><small>' + (mv && can('balances') ? 'گردش بازه: بدهکار ' + fmt(mv[p.id].dr) + ' · بستانکار ' + fmt(mv[p.id].cr) : (esc(p.phone) || '&nbsp;')) + '</small></span><span class="end">' + (can('balances') ? bal(b[p.id]) + '<small>' + (b[p.id] > 0 ? 'طلب من' : b[p.id] < 0 ? 'بدهی من' : 'تسویه') + '</small>' : '') + '</span></button>').join('') + '</div>' + moreBtn('limPeople', Math.min(UI.limPeople, list.length), list.length)
+  h += '<button class="btn ghost" data-act="go" data-h="#/archive">' + ico('archive') + 'بایگانی اشخاص (' + fa(S.people.filter(p=>p.archived).length) + ')</button>';
+  h += sbox('people-q', 'peopleQ', 'جستجوی نام یا تلفن…', UI.peopleQ) + (searching ? '<p class="hint">جستجو در همه اشخاص، شامل بایگانی؛ فیلترهای مانده و تاریخ موقتاً اعمال نمی‌شوند.</p>' : rangeBar('people')) + (rg.on ? '<p class="hint">' + fa(list.length) + ' شخص در این بازه حساب داشته‌اند؛ مانده‌ها تا پایان بازه است.</p>' : '') + (searching ? '' : chips('peopleF', UI.peopleF, [['all', 'همه'], ['debit', 'طلب من'], ['credit', 'بدهی من'], ['zero', 'تسویه']]));
+  h += list.length ? '<div class="card flush">' + list.slice(0, UI.limPeople).map(p => '<button class="row ui2-person-row" data-act="go" data-h="#/person/' + p.id + '"><i class="ui2-person-icon">' + ico('user') + '</i><span><b>' + esc(p.name) + (p.archived ? ' <small class="hint">(بایگانی‌شده)</small>' : '') + '</b><small>' + (mv && can('balances') ? 'گردش بازه: بدهکار ' + fmt(mv[p.id].dr) + ' · بستانکار ' + fmt(mv[p.id].cr) : (esc(p.phone) || '&nbsp;')) + '</small></span><span class="end">' + (can('balances') ? bal(b[p.id]) + '<small>' + (b[p.id] > 0 ? 'طلب من' : b[p.id] < 0 ? 'بدهی من' : 'تسویه') + '</small>' : '') + '</span></button>').join('') + '</div>' + moreBtn('limPeople', Math.min(UI.limPeople, list.length), list.length)
     : empty(ico('users'), q || UI.peopleF !== 'all' ? 'موردی پیدا نشد.' : 'هنوز شخصی ثبت نکرده‌اید.', q ? '' : '<button class="btn blue" data-act="addPerson">+ افزودن شخص</button>');
-  if (S.people.some(p => p.archived)) h += '<button class="lnk center" data-act="toggleArchived">' + (UI.showArchived ? 'نمایش فعال‌ها' : 'نمایش بایگانی‌شده‌ها') + '</button>';
+
   return { title: 'اشخاص', html: h, fab: ['addPerson', '+'] };
+}
+
+function pageArchive() {
+  const q = UI.archiveQ.trim();
+  const archived = S.people.filter(p => p.archived);
+  const list = archived.filter(p => !q || Core.entityGuard.personScore(p,q)>0).sort((a,b)=>faCmp(a.name,b.name));
+  const shown = list.slice(0, UI.limArchive);
+  let h = sbox('archive-q','archiveQ','جستجو در بایگانی اشخاص…',UI.archiveQ);
+  h += '<p class="hint">'+fa(archived.length)+' شخص بایگانی‌شده؛ سوابق مالی محفوظ است. برای استفاده دوباره، شخص را فعال کنید.</p>';
+  h += shown.length ? shown.map(p=>'<div class="card archive-person"><button class="row" data-act="go" data-h="#/person/'+p.id+'"><span><b>'+ico('user')+esc(p.name)+'</b><small>'+esc(p.phone||'مشاهده حساب و سوابق')+'</small></span><em>‹</em></button>'+(can('people')?'<button class="btn ghost sm" data-act="archive" data-p="'+p.id+'">'+ico('restore')+'بازگردانی به اشخاص فعال</button>':'')+'</div>').join('')+moreBtn('limArchive',shown.length,list.length) : empty(ico('archive'),q?'موردی پیدا نشد.':'هیچ شخص بایگانی‌شده‌ای وجود ندارد.');
+  return {title:'بایگانی اشخاص',html:h,back:'#/more'};
 }
 
 function bulkPeople() {
@@ -197,6 +209,7 @@ function pagePerson(id) {
   const p = Core.byId(S.people, +id); if (!p) return { title: 'شخص', html: empty(ico('help'), 'شخص پیدا نشد.', backTo('#/people')), back: '#/people' };
   const from = UI.stmtFrom, to = UI.stmtTo, L = Core.ledger(S, p.id, from, to), b = Core.balanceOf(S, p.id);
   let h = '<div class="card hero ' + (b > 0 ? 'd' : b < 0 ? 'c' : '') + '"><small>' + (!can('balances') ? 'مانده حساب' : b > 0 ? 'این شخص به شما بدهکار است' : b < 0 ? 'شما به این شخص بدهکارید' : 'حساب تسویه است') + '</small>' + (can('balances') ? '<b>' + fmt(Math.abs(b)) + ' <i>' + UNIT() + '</i></b>' : '<b>—</b>') + (p.phone ? '<a class="tel" href="tel:' + esc(Core.toEn(p.phone)) + '">' + ico('phone') + esc(p.phone) + '</a>' : '') + (p.note ? '<small>' + esc(p.note) + '</small>' : '') + '</div>';
+  if(p.archived) h += '<div class="card"><b>این شخص بایگانی شده است.</b>'+(can('people')?'<button class="btn blue" data-act="archive" data-p="'+p.id+'">'+ico('restore')+'بازگردانی به اشخاص فعال</button>':'')+'</div>';
   h += '<div class="quick four"><button class="q" data-act="txForm" data-t="receipt" data-p="' + p.id + '">' + ico('in') + '<span>دریافت</span></button><button class="q" data-act="txForm" data-t="payment" data-p="' + p.id + '">' + ico('out') + '<span>پرداخت</span></button><button class="q green" data-act="newInv" data-t="sale" data-p="' + p.id + '">' + ico('receipt') + '<span>فروش</span></button><button class="q blue" data-act="newInv" data-t="purchase" data-p="' + p.id + '">' + ico('cart') + '<span>خرید</span></button></div>';
   h += '<div class="quick four">' + (can('money') && feat('cheques') ? '<button class="q" data-act="personChequeReceive" data-p="' + p.id + '">' + ico('cheque') + '<span>دریافت چک</span></button><button class="q" data-act="personChequePay" data-p="' + p.id + '">' + ico('cheque') + '<span>پرداخت چک</span></button>' : '') + '</div>';
   if(can('money'))h+='<button class="btn ghost" data-act="mixedChoose" data-p="'+p.id+'">دریافت و پرداخت ترکیبی</button>';
@@ -209,7 +222,7 @@ function pagePerson(id) {
   h += L.rows.length ? lshow.map(r => '<button class="lr" data-act="txOpen" data-id="' + r.tx.id + '"><span><b>' + esc(fa(r.tx.desc || Core.TYPE_FA[r.tx.type] || 'ثبت دستی')) + '</b><small>' + fmtDate(r.tx.date) + (r.tx.method ? ' · ' + payWhere(r.tx) : '') + '</small></span><span class="debit">' + (r.debit ? fmt(r.debit) : '') + '</span><span class="credit">' + (r.credit ? fmt(r.credit) : '') + '</span><span>' + (can('balances') ? bal(r.balance) : '') + '</span></button>').join('') : '<div class="empty">تراکنشی ثبت نشده است.</div>';
   h += moreBtn('limLedger', lshow.length, lrows.length);
   h += '</div><p class="hint">' + help('ledger') + ' «بدهکار» یعنی طلب شما از او بیشتر شد (مثلاً فروش به او). «بستانکار» یعنی کمتر شد (دریافت پول از او یا خرید از او). مانده «بد» یعنی او بدهکار است و «بس» یعنی شما بدهکارید.</p><div class="toolbar"><button class="btn ghost sm" data-act="archive" data-p="' + p.id + '">' + (p.archived ? ico('restore') + 'فعال‌سازی' : ico('archive') + 'بایگانی') + '</button><button class="btn ghost sm red" data-act="delPerson" data-p="' + p.id + '">' + ico('trash') + 'حذف شخص</button></div>';
-  return { title: p.name, html: h, back: '#/people' };
+  return { title: p.name, html: h, back: p.archived ? '#/archive' : '#/people' };
 }
 
 /* tx forms */
@@ -396,7 +409,7 @@ function calcInvoice() {
   const disc = isNaN(rd.discount) ? 0 : Math.min(rd.discount, sub), vat = f.vat && f.vat.checked ? Math.round((sub - disc) * (+f.vr.value || 0) / 100) : 0, tot = sub - disc + vat, paid = isNaN(rd.paid) ? 0 : rd.paid;
   $('#s-sub').textContent = fmt(sub); $('#s-vat').textContent = fmt(vat); $('#s-vatbox').hidden = !vat; $('#s-tot').textContent = fmt(tot) + ' ' + UNIT(); $('#s-rem').textContent = fmt(tot - paid);
   f.dataset.total = tot; ui2UpdateTotal(f);
-  rowChecks(rd, sub, disc); $$('.it-row', f).forEach((row,i)=>{syncSerialBtn(row);ui2SyncRow(row,rd.items[i]);}); $$('input[data-money]', f).forEach(mwUpdate); const tw = $('#s-totw'); if (tw) tw.textContent = tot > 0 ? Core.moneyWords(tot) : '';
+  rowChecks(rd, sub, disc); const stockView = Core.invoiceStockView(S,+f.dataset.edit||0,f.wh ? +f.wh.value : null); $$('.it-row', f).forEach((row,i)=>{invoiceRowStock(row,stockView);syncSerialBtn(row);ui2SyncRow(row,rd.items[i]);}); $$('input[data-money]', f).forEach(mwUpdate); const tw = $('#s-totw'); if (tw) tw.textContent = tot > 0 ? Core.moneyWords(tot) : '';
 }
 const minMargin = () => (S.settings.minMargin == null ? 5 : +S.settings.minMargin || 0);
 // per-row hints: thin or negative margin on sales, invalid IMEI, serial already sold / already in stock
@@ -421,7 +434,7 @@ function rowChecks(rd, sub, disc) {
   f.dataset.serialWarn = JSON.stringify(out);
 }
 async function submitInvoice(e) {
-  e.preventDefault(); const f = $('#nf'), rd = readInvoice(); const date = readDate(f, 'date'), editId = +f.dataset.edit || 0;
+  e.preventDefault(); const f = $('#nf'); if (f.dataset.stockConfirm) return; const rd = readInvoice(); const date = readDate(f, 'date'), editId = +f.dataset.edit || 0;
   if (!f.pid.value) return toast('شخص را انتخاب کنید.', true); if (!date) return toast('تاریخ نامعتبر است.', true); if (rd.bad) return toast(rd.bad, true);
   if (isNaN(rd.discount)) return toast('تخفیف نامعتبر است.', true); if (isNaN(rd.paid)) return toast('مبلغ پرداخت/دریافت نامعتبر است.', true);
   if (!editId && !gate()) return;
@@ -441,6 +454,17 @@ async function submitInvoice(e) {
   const rows=mixedRowsOf(f);let r;
   if(rows.length){if(editId||!can('money'))return toast('مجوز تسویه ترکیبی معتبر نیست.',true);if(f.dataset.mixSaving)return;f.dataset.mixSaving='1';try{if(!(await mixedCashCheck(type==='sale'?'receipt':'payment',rows,date)))return;if(!can('money')||!f.isConnected)return;const old=S,work=JSON.parse(JSON.stringify(old));r=Core.addInvoiceCombined(work,d,rows);if(!r.ok)return toast(r.error,true);work.settings.vatOn=f.vat.checked;if(!(await mixedPersist(work,old)))return;bumpUsage();Drafts.clear(f);toast('فاکتور و سند ترکیبی ثبت شدند.');goHash('#/inv/'+r.invoice.id);return;}finally{delete f.dataset.mixSaving;}}
   r = editId ? Core.editInvoice(S, editId, d) : Core.addInvoice(S, d);
+  if (!r.ok && r.stockIssue) {
+    if (!r.canReorder) { alertBox('بررسی موجودی فاکتور',esc(r.error)); return; }
+    if (f.dataset.stockConfirm) return;
+    f.dataset.stockConfirm='1';
+    try {
+      const yes = await confirmBox(r.error + '\nفقط اگر فروش واقعاً پس از ورود کالا در همین روز انجام شده، ترتیب ثبت را اصلاح کنید. تاریخ و شماره فاکتور ثابت می‌ماند.', 'اصلاح ترتیب و ذخیره', false);
+      if (!yes || !f.isConnected) return;
+      r = Core.editInvoice(S, editId, Object.assign({},d,{reorderStock:true}));
+    } finally { delete f.dataset.stockConfirm; }
+    if (!r.ok) { alertBox('بررسی موجودی فاکتور',esc(r.error)); return; }
+  }
   if (!r.ok) return toast(r.error, true);
   S.settings.vatOn = f.vat.checked; if (!editId) bumpUsage(); if (!(await save())) return; Drafts.clear(f); toast(editId ? 'تغییرات فاکتور ذخیره شد.' : 'فاکتور ثبت شد.'); goHash('#/inv/' + r.invoice.id);
 }
@@ -707,11 +731,12 @@ function menu019Group(title, icon, content, key, sub, open) {
   if (!content) return '';
   return '<details class="menu019-group"' + (key ? ' data-settings-group="' + esc(key) + '"' : '') + (open ? ' open' : '') + '><summary>' + ico(icon) + '<span><b>' + esc(title) + '</b>' + (sub ? '<small>' + esc(sub) + '</small>' : '') + '</span><span class="menu019-arrow" aria-hidden="true">‹</span></summary><div class="menu019-content">' + content + '</div></details>';
 }
-function pageMore() {
-  const row = (ic, t, act, sub) => '<button class="row" ' + (act[0] === '#' ? 'data-act="go" data-h="' + act + '"' : 'data-act="' + act + '"') + '><span><b>' + ico(ic) + ' ' + t + '</b>' + (sub ? '<small>' + sub + '</small>' : '') + '</span><em>‹</em></button>';
+function pageMore(onlyEntries) {
+  const entries = [];
+  const row = (ic, t, act, sub) => { const html = '<button class="row" ' + (act[0] === '#' ? 'data-act="go" data-h="' + act + '"' : 'data-act="' + act + '"') + '><span><b>' + ico(ic) + ' ' + t + '</b>' + (sub ? '<small>' + sub + '</small>' : '') + '</span><em>‹</em></button>'; const dataset = act[0] === '#' ? {act:'go',h:act} : {act}; if (!actAllowed({dataset}) || !featAllowed({dataset}) || (act[0] === '#' && !routeAllowed(act.split('/')[1]))) return ''; entries.push({t,sub,html}); return html; };
   const open = S.cheques.filter(c => !c.done).length, cost = can('cost') && can('reports');
   const sec = (title, ic, items) => { items = items.filter(Boolean); return items.length ? menu019Group(title, ic, items.join(''), '', fa(items.length) + ' گزینه') : ''; };
-  let h = '<div class="menu019"><div class="card flush menu019-quick">' + row('settings', 'تنظیمات و مدیریت', '#/settings') + (can('backup') ? row('save', 'پشتیبان‌گیری و بازیابی', '#/settings/backup') : '') + row('book', 'راهنما و واژه‌نامه حسابداری', 'helpAll') + '</div><div class="ch gs-h">دسته‌بندی امکانات</div>'; h += sec('اسناد و عملیات روزانه', 'receipt', [
+  let h = '<div class="menu019"><div class="card flush menu019-quick">' + row('settings', 'تنظیمات و مدیریت', '#/settings') + (can('backup') ? row('save', 'پشتیبان‌گیری و بازیابی', '#/settings/backup') : '') + row('book', 'راهنما و واژه‌نامه حسابداری', 'helpAll') + row('archive','بایگانی اشخاص','#/archive',fa(S.people.filter(p=>p.archived).length)+' شخص بایگانی‌شده') + '</div><div class="ch gs-h">دسته‌بندی امکانات</div>'; h += sec('اسناد و عملیات روزانه', 'receipt', [
     feat('cheques') && row('cheque', 'چک‌ها (دریافتی و پرداختی)', '#/cheques', open ? fa(open) + ' مورد در جریان' : 'در صندوق، واگذار به بانک، وصول، خرج، برگشت'),
     feat('expenses') && row('cash', 'هزینه‌ها', '#/expenses', 'اجاره، حقوق، قبوض و…'),
     can('money') && row('transfer','اسناد ترکیبی','#/mixed','سوابق، ثبت و ابطال'), feat('transfer') && row('transfer', 'حواله بین اشخاص', 'transfer', 'انتقال بدهی از یک شخص به دیگری')]);
@@ -725,6 +750,7 @@ function pageMore() {
     isAdmin() && row('lock', 'سال مالی و بستن حساب‌ها', '#/fiscal', (S.fyClosed || []).length ? 'آخرین سال بسته‌شده: ' + fa((S.fyClosed || []).reduce((m, y) => (y.label > m ? y.label : m), '')) : 'بستن سال، اسناد اختتامیه و افتتاحیه')]);
   if (can('reports')) h += sec('گزارش‌های مالی', 'chart', [
     row('wallet', 'خلاصه حساب', '#/summary', 'فروش، سود، مطالبات، بدهی و موجودی'),
+    row('calendar','رأس‌گیری فاکتورها','#/ras','میانگین وزنی تاریخ خرید و فروش'),
     row('chart', 'همه گزارش‌ها', '#/reports', 'صورت‌های مالی، فروش، اشخاص، خزانه و انبار'),
     cost && row('chart', 'صورت سود و زیان', '#/reports/pl'),
     cost && row('scale', 'تراز آزمایشی', '#/reports/tb'),
@@ -732,7 +758,15 @@ function pageMore() {
   h += sec('انبار و موجودی', 'package', [
     can('warehouse') && row('transfer', 'انبارها و انتقال بین انبارها', '#/warehouses', Core.multiWh(S) ? fa(Core.whList(S).filter(w => !w.archived).length) + ' انبار' : 'تعریف انبار دوم و انتقال کالا'),
     row('up', 'تحلیل انبار', '#/stock', 'کمبود، راکد و پیشنهاد سفارش')]);
-  return { title: 'بیشتر', html: h + menu019Group('پشتیبانی و خروج', 'phone', row('phone','پشتیبانی فیکس کوییک','#/support','ارتباط، گزارش مشکل و پیشنهاد') + ((isNative() || DESK) ? row('exit', 'خروج از برنامه', 'exitApp') : ''), '', 'واتساپ، تماس و وب‌سایت') + '</div><p class="hint center">حسابداری فیکس کوییک · نسخه ' + fa(APP_VER) + (curName() ? ' · کاربر: ' + esc(curName()) + (isAdmin() ? ' (مدیر)' : '') : '') + '</p>' };
+  h += menu019Group('پشتیبانی و خروج', 'phone', row('phone','پشتیبانی فیکس کوییک','#/support','ارتباط، گزارش مشکل و پیشنهاد') + row('refresh','به‌روزرسانی برنامه','#/updates','بررسی نسخه جدید') + ((isNative() || DESK) ? row('exit', 'خروج از برنامه', 'exitApp') : ''), '', 'واتساپ، تماس و وب‌سایت') + '</div><p class="hint center">حسابداری فیکس کوییک · نسخه ' + fa(APP_VER) + (curName() ? ' · کاربر: ' + esc(curName()) + (isAdmin() ? ' (مدیر)' : '') : '') + '</p>';
+  if(onlyEntries===true)return entries;
+  const search = sbox('more-q','moreQ','جستجوی امکانات و منوها…',UI.moreQ);
+  const q = UI.moreQ.trim();
+  if(q){
+    const hits = entries.filter(e=>matchQ(e.t+' '+(e.sub||''),q));
+    return {title:'بیشتر',html:search+(hits.length?'<div class="card flush">'+hits.map(e=>e.html).join('')+'</div>':empty(ico('search'),'هیچ امکانی پیدا نشد.'))};
+  }
+  return {title:'بیشتر',html:search+h};
 }
 function aboutCard() {
   const wa='https://wa.me/989999917199';
@@ -859,14 +893,14 @@ const actions = {
   go: d => { goHash(d.h); },
   chip: d => { UI[d.k] = d.v; if (d.k === 'prodCat') UI.limProd = 100; if (d.k === 'repTab' || d.k === 'rep') UI.limRep = 60; if (d.k === 'rep' && d.v === 'custom' && !UI.repFrom) { UI.repFrom = Core.periodRange('month').from; UI.repTo = today(); } render(); },
   addPerson: () => personForm(), editPerson: d => personForm(Core.byId(S.people, +d.p)),
-  toggleArchived: () => { UI.showArchived = !UI.showArchived; render(); },
-  archive: async d => { const p = Core.byId(S.people, +d.p); await done(Core.setArchived(S, p.id, !p.archived), p.archived ? 'فعال شد.' : 'بایگانی شد.'); goHash('#/people'); },
+  toggleArchived: () => goHash('#/archive'),
+  archive: async d => { const p = Core.byId(S.people, +d.p); if(!p || !can('people')) return; const restore = !!p.archived; if(!restore && !(await confirmBox('«'+p.name+'» بایگانی شود؟ سوابق مالی محفوظ می‌ماند.','بایگانی'))) return; if(await done(Core.setArchived(S,p.id,!restore),restore?'به اشخاص فعال بازگشت.':'بایگانی شد.')) goHash('#/archive'); },
   delPerson: async d => { const p = Core.byId(S.people, +d.p); if (await confirmBox('«' + p.name + '» حذف شود؟', 'حذف', true)) { const r = Core.deletePerson(S, p.id); if (r.ok) { await save(); goHash('#/people'); toast('حذف شد.'); } else toast(r.error, true); } },
   txForm: d => { if (gate()) txForm(d.t, +d.p || null); }, quickTx: d => { if (gate()) txForm(d.t, null); }, txOpen: d => txOpen(+d.id), transfer: d => { if (gate()) transferForm(+d.p || null); },
   stmtRange: d => stmtSheet(+d.p || 0),
   stmtClear: () => { UI.stmtFrom = UI.stmtTo = null; render(); },
   rangeSet: d => rangeSheet(d.k), rangeClr: d => { UI[d.k + 'From'] = UI[d.k + 'To'] = null; const l = RANGE_LIM[d.k]; if (l) UI[l[0]] = l[1]; render(); },
-  clrQ: d => { const lim = { peopleQ: ['limPeople', 150], invQ: ['limInv', 100], prodQ: ['limProd', 100], docQ: ['limDoc', 60], expenseQ: ['limExp', 150], chqQ: ['limChq', 150], acctQ: ['limAcct', 150] }[d.k]; if (!lim) return; UI[d.k] = ''; UI[lim[0]] = lim[1]; clearTimeout(searchT); const i0 = $('#' + d.id); if (i0) {i0.value = '';ui43SearchClear(i0);} render({ keepId: d.id }); const i = $('#' + d.id); if (i) i.focus(); },
+  clrQ: d => { const lim = { archiveQ: ['limArchive',150], moreQ: ['limMore',150], peopleQ: ['limPeople', 150], invQ: ['limInv', 100], prodQ: ['limProd', 100], docQ: ['limDoc', 60], expenseQ: ['limExp', 150], chqQ: ['limChq', 150], acctQ: ['limAcct', 150] }[d.k]; if (!lim) return; UI[d.k] = ''; UI[lim[0]] = lim[1]; clearTimeout(searchT); const i0 = $('#' + d.id); if (i0) {i0.value = '';ui43SearchClear(i0);} render({ keepId: d.id }); const i = $('#' + d.id); if (i) i.focus(); },
   shareStmt: d => shareText(Core.statementText(S, +d.p, UI.stmtFrom, UI.stmtTo)),
   csvStmt: async d => { const L = Core.ledger(S, +d.p, UI.stmtFrom, UI.stmtTo); await exportFile('statement-' + stamp() + '.csv', csvFile([['تاریخ', 'شرح', 'اضافه (' + UNIT() + ')', 'کم (' + UNIT() + ')', 'مانده (' + UNIT() + ')']].concat(L.rows.map(r => [Core.isoToJalali(r.tx.date), r.tx.desc, r.debit ? Core.shown(r.debit) : '', r.credit ? Core.shown(r.credit) : '', Core.shown(r.balance)]))), 'text/csv'); },
   newInv: d => { if (!gate()) return; const q = d.p ? '?p=' + d.p : ''; const h = '#/new/' + (d.t || 'sale') + q; goHash(h); },
@@ -904,8 +938,8 @@ const actions = {
   pickSerial: (d, el) => serialPicker(el.closest('.it-row')),
   pickProd: (d, el) => {
     const f = $('#nf'), type = f.type.value, row = el.closest('.it-row'), fill = p => fillRowProduct(row, p);
-    const top = Core.frequentProducts(S, type, +f.pid.value || 0, 12);
-    pickList('انتخاب کالا', Core.productStats(S).map(x => ({ value: x.product.id, label: x.product.name, sub: [x.product.sku, can('cost') && x.avg ? 'میانگین خرید ' + fmt(x.avg) : ''].filter(Boolean).join(' · '), cat: Core.catOf(x.product), right: Core.fmtQty(x.stock) + ' ' + x.product.unit, cls: x.stock <= 0 ? 'debit' : '' })).sort((a, b) => faCmp(a.label, b.label)), v => fill(Core.byId(S.products, +v)), { addNew: can('warehouse') ? 'کالای جدید' : '', cats: true, top, topLabel: (type === 'sale' || type === 'sale_return') ? 'پرخریدهای این مشتری' : 'پرتکرار از این فروشنده', onAdd: () => productForm(null, { inInvoice: true, onSaved: fill }) });
+    const top = Core.frequentProducts(S, type, +f.pid.value || 0, 12), view=Core.invoiceStockView(S,+f.dataset.edit||0,f.wh ? +f.wh.value : null);
+    pickList('انتخاب کالا', Core.productStats(S).map(x => ({ value: x.product.id, label: x.product.name, sub: [x.product.sku, can('cost') && x.avg ? 'میانگین خرید ' + fmt(x.avg) : '', view(x.product.id).prior ? 'موجودی فعلی '+Core.fmtQty(view(x.product.id).current)+' + تعداد قبلی فاکتور' : ''].filter(Boolean).join(' · '), cat: Core.catOf(x.product), right: Core.fmtQty(view(x.product.id).available) + ' ' + x.product.unit, cls: view(x.product.id).available <= 0 ? 'debit' : '' })).sort((a, b) => faCmp(a.label, b.label)), v => fill(Core.byId(S.products, +v)), { addNew: can('warehouse') ? 'کالای جدید' : '', cats: true, top, topLabel: (type === 'sale' || type === 'sale_return') ? 'پرخریدهای این مشتری' : 'پرتکرار از این فروشنده', onAdd: () => productForm(null, { inInvoice: true, onSaved: fill }) });
   },
   plGo: d => { UI.rep = d.k; goHash('#/reports/sum'); },
   more: d => { UI[d.k] = (UI[d.k] || 0) + ({ limInv: 100, limProd: 100, limLedger: 200 }[d.k] || 150); render(); },
@@ -975,10 +1009,10 @@ function personFormInline() { // quick-add from invoice picker
 /* ─────────── router / shell ─────────── */
 const routes = {
   summary: pageAccountSummary, support: pageSupport, mixed:pageMixed, ras:pageRas, updates:pageUpdates,
-  home: pageHome, people: pagePeople, person: pagePerson, invoices: pageInvoices, inv: pageInvoice, edit: (a) => { const i = Core.byId(S.invoices, +a); return i ? pageNewInvoice(i.type, { edit: i }) : { title: 'ویرایش', html: empty(ico('help'), 'فاکتور پیدا نشد.'), back: '#/invoices' }; }, new: (a) => pageNewInvoice(a, Object.fromEntries(new URLSearchParams((location.hash.split('?')[1]) || ''))),
+  home: pageHome, archive: pageArchive, people: pagePeople, person: pagePerson, invoices: pageInvoices, inv: pageInvoice, edit: (a) => { const i = Core.byId(S.invoices, +a); return i ? pageNewInvoice(i.type, { edit: i }) : { title: 'ویرایش', html: empty(ico('help'), 'فاکتور پیدا نشد.'), back: '#/invoices' }; }, new: (a) => pageNewInvoice(a, Object.fromEntries(new URLSearchParams((location.hash.split('?')[1]) || ''))),
   search: pageSearch, safety: pageSafety, products: pageProducts, stock: pageStock, kardex: pageKardex, cheques: pageCheques, expenses: pageExpenses, reports: pageReports, more: pageMore, settings: pageSettings, accounts: pageAccounts, acct: pageAcct, recon: pageRecon, vouchers: pageVouchers, coa: pageCoa, fiscal: pageFiscal, warehouses: pageWarehouses, wh: pageWh
 };
-const navMap = { ras:'more',updates:'more',mixed:'more', summary:'more', support:'more', safety: 'home', vouchers: 'more', coa: 'more', fiscal: 'more', warehouses: 'products', wh: 'products', search: 'home', home: 'home', people: 'people', person: 'people', invoices: 'invoices', inv: 'invoices', edit: 'invoices', new: 'invoices', products: 'products', stock: 'products', kardex: 'products', more: 'more', cheques: 'more', expenses: 'more', reports: 'more', settings: 'more', accounts: 'more', acct: 'more', recon: 'more' };
+const navMap = { archive:'more', ras:'more',updates:'more',mixed:'more', summary:'more', support:'more', safety: 'home', vouchers: 'more', coa: 'more', fiscal: 'more', warehouses: 'products', wh: 'products', search: 'home', home: 'home', people: 'people', person: 'people', invoices: 'invoices', inv: 'invoices', edit: 'invoices', new: 'invoices', products: 'products', stock: 'products', kardex: 'products', more: 'more', cheques: 'more', expenses: 'more', reports: 'more', settings: 'more', accounts: 'more', acct: 'more', recon: 'more' };
 let lastRoute = '';
 // update the page around a text box the user is typing in, without ever touching that box
 // (re-creating it drops letters on Android keyboards that are still composing a word)
@@ -1045,7 +1079,7 @@ document.addEventListener('click', e => {
 });
 let lastSearchMs = 0, searchT;
 document.addEventListener('input', e => {
-  const i = e.target; const m = { 'people-q': 'peopleQ', 'inv-q': 'invQ', 'prod-q': 'prodQ', 'expense-q': 'expenseQ', 'chq-q': 'chqQ', 'acct-q': 'acctQ', 'gs-q': 'searchQ', 'rep-pq': 'repPQ', 'doc-q': 'docQ' }[i.id]; if (!m) return; UI[m] = i.value; ui43SearchClear(i); UI.limExp = 150; UI.limChq = 150; UI.limAcct = 150; UI.limDoc = 60; UI.searchLim = 30; UI.limPeople = 150; UI.limInv = 100; UI.limProd = 100; clearTimeout(searchT); searchT = setTimeout(() => afterSearchTap(i, () => { if (!i.isConnected) return; const t0 = performance.now(); render({ keepId: i.id }); lastSearchMs = performance.now() - t0; }), i.id === 'gs-q' || lastSearchMs > 300 ? Math.min(1200, Math.max(i.id === 'gs-q' ? 250 : 180, lastSearchMs * 1.5)) : 180); // on a slow phone with a big file, wait a little longer so typing never piles up searches
+  const i = e.target; const m = { 'archive-q':'archiveQ', 'more-q':'moreQ', 'people-q': 'peopleQ', 'inv-q': 'invQ', 'prod-q': 'prodQ', 'expense-q': 'expenseQ', 'chq-q': 'chqQ', 'acct-q': 'acctQ', 'gs-q': 'searchQ', 'rep-pq': 'repPQ', 'doc-q': 'docQ' }[i.id]; if (!m) return; UI[m] = i.value; UI.limArchive = 150; ui43SearchClear(i); UI.limExp = 150; UI.limChq = 150; UI.limAcct = 150; UI.limDoc = 60; UI.searchLim = 30; UI.limPeople = 150; UI.limInv = 100; UI.limProd = 100; clearTimeout(searchT); searchT = setTimeout(() => afterSearchTap(i, () => { if (!i.isConnected) return; const t0 = performance.now(); render({ keepId: i.id }); lastSearchMs = performance.now() - t0; }), i.id === 'gs-q' || lastSearchMs > 300 ? Math.min(1200, Math.max(i.id === 'gs-q' ? 250 : 180, lastSearchMs * 1.5)) : 180); // on a slow phone with a big file, wait a little longer so typing never piles up searches
 });
 let lastFull = '';
 window.addEventListener('hashchange', () => { if ((location.hash || '#/home') !== lastFull) render(); }); // ignore duplicate events for the same address (would wipe an open form)
@@ -1198,17 +1232,23 @@ function scanIntoInvoice(text) {
   }
   putProductInRow(p); toast('➕ ' + p.name); return true;
 }
+// Show live warehouse quantity separately from the original invoice's already deducted units.
+function invoiceRowStock(row,view) {
+  const f=$('#nf'), p=Core.byId(S.products,+row.dataset.pid), el=$('.stk',row); if(!p||!el)return;
+  const type=f.type.value, saleSide=type==='sale'||type==='sale_return', q=view(p.id), last=Core.lastPrice(S,type,+f.pid.value||0,p.id)||(type==='sale_return'?Core.lastPrice(S,'sale',+f.pid.value||0,p.id):type==='purchase_return'?Core.lastPrice(S,'purchase',+f.pid.value||0,p.id):null);
+  const avgC=can('cost')?Math.round((Core.replay(S).stock[p.id]||{avg:0}).avg):0;
+  el.innerHTML=esc('موجودی فعلی: '+Core.fmtQty(q.current)+' '+p.unit)+(q.prior?' · '+esc('با احتساب اقلام قبلی: '+Core.fmtQty(q.available)):'')+(avgC?' · میانگین خرید: <b>'+fmt(avgC)+'</b>':'')+(last?' · <b class="lastp">آخرین قیمت '+(saleSide?'به':'از')+' همین شخص: '+fmt(last.price)+' ('+fmtDate(last.date)+')</b>':'');
+  el.classList.toggle('debit',q.available<=0);
+}
 // put a product into an invoice row: price = what this person paid last time (same kind of invoice), else the product's default price
 function fillRowProduct(row, p) {
   const f = $('#nf'), type = f.type.value, pid = +f.pid.value || 0, saleSide = type === 'sale' || type === 'sale_return';
   row.dataset.pid = p.id; $('.pick', row).textContent = p.name; const pr = $('[name=price]', row);
   const last = Core.lastPrice(S, type, pid, p.id) || (type === 'sale_return' ? Core.lastPrice(S, 'sale', pid, p.id) : type === 'purchase_return' ? Core.lastPrice(S, 'purchase', pid, p.id) : null);
   if (!pr.value) { const dp = last ? last.price : saleSide ? p.salePrice : p.buyPrice; if (dp) pr.value = Core.fmtInput(dp); }
-  const stk = Core.replay(S).stock[p.id], have = stk ? stk.stock : 0;
-  const avgC = can('cost') ? Math.round((Core.replay(S).stock[p.id] || { avg: 0 }).avg) : 0;
-  $('.stk', row).innerHTML = esc('موجودی فعلی: ' + Core.fmtQty(have) + ' ' + p.unit) + (avgC ? ' · میانگین خرید: <b>' + fmt(avgC) + '</b>' : '') + (last ? ' · <b class="lastp">آخرین قیمت ' + (saleSide ? 'به' : 'از') + ' همین شخص: ' + fmt(last.price) + ' (' + fmtDate(last.date) + ')</b>' : '');
-  $('.stk', row).classList.toggle('debit', have <= 0);
-  if (have <= 0 && (type === 'sale' || type === 'purchase_return')) toast('«' + p.name + '» موجودی ندارد؛ فاکتور بدون موجودی ثبت نمی‌شود.', true);
+  const view = Core.invoiceStockView(S,+f.dataset.edit||0,f.wh ? +f.wh.value : null);
+  invoiceRowStock(row,view);
+  if (view(p.id).available <= 0 && (type === 'sale' || type === 'purchase_return')) toast('«' + p.name + '» در انبار انتخاب‌شده موجودی قابل استفاده ندارد.', true);
   const n = syncSerialBtn(row);
   calcInvoice(); Drafts.touch(f);
   if (n && !$('[name=sn]', row).value.trim() && Core.serialRequired(S, p)) setTimeout(() => serialPicker(row), 120); // phones: choose the device right away

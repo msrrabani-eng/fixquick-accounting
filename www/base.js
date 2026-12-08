@@ -136,9 +136,9 @@ function pickList(title, items, onPick, o) {
   const sh = sheet(title, '<input class="inp" id="pk-s" data-search-field placeholder="جستجو…" autocomplete="off">' + (o.addNew ? '<button class="btn ghost" id="pk-new" type="button">+ ' + esc(o.addNew) + '</button>' : '') + '<div id="pk-cw">' + chipRow() + '</div><div class="list" id="pk-l"></div>', { tall: true });
   const draw = () => {
     const q = sh.q('#pk-s').value.trim();
-    let all = items.filter(i => (!cat || (q && cat === TOP) || (cat === TOP ? top.includes(String(i.value)) : i.cat === cat)) && (!q || matchQ(i.label + ' ' + (i.sub || '') + ' ' + (i.cat || ''), q)));
+    let all = items.filter(i => (!cat || (q && cat === TOP) || (cat === TOP ? top.includes(String(i.value)) : i.cat === cat)) && (!q || (i.personRecord ? Core.entityGuard.personScore(i.personRecord,q)>0 : matchQ(i.label + ' ' + (i.sub || '') + ' ' + (i.cat || ''), q))));
     if (cat === TOP) all.sort((a, b) => top.indexOf(String(a.value)) - top.indexOf(String(b.value)));
-    else if (q) { const sc = new Map(all.map(i => [i, Core.matchScore(i.label + ' ' + (i.sub || '') + ' ' + (i.cat || ''), q)])); all.sort((a, b) => sc.get(b) - sc.get(a)); }
+    else if (q) { const sc = new Map(all.map(i => [i, i.personRecord ? Core.entityGuard.personScore(i.personRecord,q) : Core.matchScore(i.label + ' ' + (i.sub || '') + ' ' + (i.cat || ''), q)])); all.sort((a, b) => sc.get(b) - sc.get(a)); }
     const f = all.slice(0, 80);
     let last = null;
     sh.q('#pk-l').innerHTML = (all.length > f.length ? '<p class="hint center">' + Core.toFa(all.length) + ' مورد؛ برای پیدا کردن سریع‌تر، جستجو کنید یا دسته را انتخاب کنید.</p>' : '') + (f.length ? f.map(i => '<button type="button" class="item" data-v="' + esc(i.value) + '"><span>' + esc(i.label) + (i.sub || (o.cats && !cat && i.cat) ? '<small>' + esc([o.cats && !cat ? i.cat : '', i.sub].filter(Boolean).join(' · ')) + '</small>' : '') + '</span>' + (i.right ? '<em class="' + (i.cls || '') + '">' + esc(i.right) + '</em>' : '') + '</button>').join('') : '<div class="empty">موردی پیدا نشد</div>');
@@ -150,7 +150,7 @@ function pickList(title, items, onPick, o) {
   if (items.length > 12 && !cats.length) autoFocus(() => sh.q('#pk-s')); // avoid popping the keyboard for short lists (and when categories are offered)
   return sh;
 }
-const personItems = (o) => { const bal = Core.balances(S); return S.people.filter(p => !p.archived || (o && o.all)).map(p => { const b = bal[p.id] || 0; return { value: p.id, label: p.name, sub: [p.code ? 'کد ' + p.code : '', p.phone].filter(Boolean).join(' · '), right: b ? fmt(Math.abs(b)) + (b > 0 ? ' بد' : ' بس') : '', cls: b > 0 ? 'debit' : 'credit' }; }).sort((a, b) => faCmp(a.label, b.label)); };
+const personItems = (o) => { const bal = Core.balances(S); return S.people.filter(p => !p.archived || (o && o.all)).map(p => { const b = bal[p.id] || 0; return { value: p.id, label: p.name, personRecord:p, sub: [p.code ? 'کد ' + p.code : '', p.phone].filter(Boolean).join(' · '), right: b ? fmt(Math.abs(b)) + (b > 0 ? ' بد' : ' بس') : '', cls: b > 0 ? 'debit' : 'credit' }; }).sort((a, b) => faCmp(a.label, b.label)); };
 
 /* ── Jalali date picker ── */
 function datePick(iso, cb) {

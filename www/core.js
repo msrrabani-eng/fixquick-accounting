@@ -423,7 +423,7 @@
       return a.includes(b) || b.includes(a) || levDist(a, b) <= 2;
     }).slice(0, 5);
   };
-  Core.norm = s => Core.toEn(String(s == null ? '' : s)).replace(/[يىئ]/g, 'ی').replace(/ك/g, 'ک').replace(/[ۀة]/g, 'ه').replace(/[أإآ]/g, 'ا').replace(/[‌‏‎_\-()\/،,+]/g, ' ').replace(/\s+/g, ' ').toLowerCase().trim();
+  Core.norm = s => Core.toEn(String(s == null ? '' : s)).normalize('NFKC').replace(/[\u0640\u064b-\u065f\u0670]/g, '').replace(/[يىئ]/g, 'ی').replace(/ك/g, 'ک').replace(/[ۀة]/g, 'ه').replace(/[أإآ]/g, 'ا').replace(/[‌‏‎_\-()\/،,+]/g, ' ').replace(/\s+/g, ' ').toLowerCase().trim();
   Core.OTHER_CAT = 'سایر لوازم جانبی';
   // [category, keywords, strength]  strength: 1 strong (wins even when it comes later in the name), 0 normal, -1 weak (only when nothing else matches)
   const CAT_RULES = [
@@ -484,7 +484,9 @@
 
   /* ───────────── insights (all computed from the data, cached per data version) ───────────── */
   const memo = (fn) => { let k = null, v = null; return (st, ...args) => { const key = [st.invoices, st.invoices.length, st.invoices[st.invoices.length - 1], st.adjusts, st.adjusts.length, st.products, st.products.length].concat(args); if (k && k.length === key.length && k.every((x, i) => x === key[i])) return v; k = key; v = fn(st, ...args); return v; }; };
-  const invOrder = (a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : a.id - b.id;
+  const stockOrder = i => Number.isSafeInteger(i.stockOrder) && i.stockOrder > i.id ? i.stockOrder : i.id;
+  const invOrder = (a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : stockOrder(a) - stockOrder(b) || a.id - b.id;
+  const eventOrder = e => e.inv ? stockOrder(e.inv) : e.id;
   // last price per (type, person, product) and how often each person bought each product
   const priceIndex = memo(st => {
     const last = new Map(), freq = new Map(), typ = new Map();
@@ -693,8 +695,8 @@
    * matched words are (a model code like CA-2261 weighs more than "کابل"). */
   const UNITS = { 'متر': 'متر', 'متری': 'متر', 'm': 'متر', 'سانت': 'سانت', 'سانتی متر': 'سانت', 'cm': 'سانت', 'وات': 'وات', 'w': 'وات', 'گیگ': 'گیگ', 'گیگابایت': 'گیگ', 'gb': 'گیگ', 'g': 'گیگ', 'ترابایت': 'ترا', 'ترا': 'ترا', 'tb': 'ترا', 'امپر': 'امپر', 'a': 'امپر', 'میلی امپر': 'mah', 'mah': 'mah', 'اینچ': 'اینچ', 'inch': 'اینچ', 'پورت': 'پورت', 'کاره': 'کاره' };
   const UNIT_RX = new RegExp('(^|\\s)(\\d+(?:\\.\\d+)?)\\s?(' + Object.keys(UNITS).sort((a, b) => b.length - a.length).join('|') + ')(?=\\s|$)', 'g');
-  const PHRASES = [['تایپ سی', 'c'], ['تایپسی', 'c'], ['سی به', 'c به'], ['به سی', 'به c'], ['type c', 'c'], ['typec', 'c'], ['یو اس بی', 'usb'], ['یواس بی', 'usb'], ['پاور بانک', 'پاوربانک'], ['power bank', 'پاوربانک'], ['هندز فری', 'هندزفری'], ['ایر پاد', 'ایرپاد'], ['مگ سیف', 'مگسیف'], ['اپل واچ', 'واچ'], ['ای پد', 'ایپد'], ['مک دودو', 'مکدودو'], ['بی سیم', 'بیسیم'], ['چند تا', 'چندتا'], ['تمام شده', 'تمامشده'], ['این ماه', 'اینماه'], ['ماه قبل', 'ماهقبل'], ['ماه پیش', 'ماهقبل'], ['هفته قبل', 'هفتهقبل'], ['هفته پیش', 'هفتهقبل'], ['این هفته', 'اینهفته'], ['کم دارم', 'کمبود'], ['فروش نرفته', 'نفروخته']];
-  const SYN = { lightning: 'li', 'لایتنینگ': 'li', 'لایتنینگی': 'li', 'ایفونی': 'li', 'میکرو': 'micro', 'iphone': 'ایفون', 'ifon': 'ایفون', 'aifon': 'ایفون', 'samsung': 'سامسونگ', 'galaxy': 'گلکسی', 'xiaomi': 'شیائومی', 'شیاومی': 'شیائومی', 'redmi': 'ردمی', 'poco': 'پوکو', 'pro': 'پرو', 'max': 'مکس', 'plus': 'پلاس', 'mini': 'مینی', 'ultra': 'اولترا', 'الترا': 'اولترا', 'cable': 'کابل', 'kabl': 'کابل', 'وایرلس': 'بیسیم', 'wireless': 'بیسیم', 'case': 'قاب', 'cover': 'قاب', 'کاور': 'قاب', 'کیس': 'قاب', 'ghab': 'قاب', 'glass': 'گلس', 'شارژر': 'شارژ', 'اداپتور': 'شارژ', 'کلگی': 'شارژ', 'charger': 'شارژ', 'adapter': 'شارژ', 'sharjer': 'شارژ', 'handsfree': 'هندزفری', 'headphone': 'هدفون', 'هدست': 'هدفون', 'airpods': 'ایرپاد', 'airpod': 'ایرپاد', 'ایربادز': 'ایرپاد', 'powerbank': 'پاوربانک', 'magsafe': 'مگسیف', 'apple': 'اپل', 'watch': 'واچ', 'ipad': 'ایپد', 'آیپد': 'ایپد', 'speaker': 'اسپیکر', 'holder': 'هولدر', 'mcdodo': 'مکدودو', 'white': 'سفید', 'black': 'مشکی', 'سیاه': 'مشکی', 'یواسبی': 'usb', 'تایپسی': 'c', 'موبایل': 'گوشی', 'موبایلها': 'گوشی', 'گوشیها': 'گوشی', 'گوشیهای': 'گوشی', 'موبایلهای': 'گوشی', 'mobile': 'گوشی', 'phone': 'گوشی', 'phones': 'گوشی', 'تلفن': 'گوشی', 'ناتینگ': 'nothing' };
+  const PHRASES = [['پرومکس','پرو مکس'], ['promax','pro max'], ['پروماکس','پرو مکس'], ['pm','پرو مکس'], ['نقره ای','نقره'], ['تایپ سی', 'c'], ['تایپسی', 'c'], ['سی به', 'c به'], ['به سی', 'به c'], ['type c', 'c'], ['typec', 'c'], ['یو اس بی', 'usb'], ['یواس بی', 'usb'], ['پاور بانک', 'پاوربانک'], ['power bank', 'پاوربانک'], ['هندز فری', 'هندزفری'], ['ایر پاد', 'ایرپاد'], ['مگ سیف', 'مگسیف'], ['اپل واچ', 'واچ'], ['ای پد', 'ایپد'], ['مک دودو', 'مکدودو'], ['بی سیم', 'بیسیم'], ['چند تا', 'چندتا'], ['تمام شده', 'تمامشده'], ['این ماه', 'اینماه'], ['ماه قبل', 'ماهقبل'], ['ماه پیش', 'ماهقبل'], ['هفته قبل', 'هفتهقبل'], ['هفته پیش', 'هفتهقبل'], ['این هفته', 'اینهفته'], ['کم دارم', 'کمبود'], ['فروش نرفته', 'نفروخته']];
+  const SYN = { lightning: 'li', 'لایتنینگ': 'li', 'لایتنینگی': 'li', 'ایفونی': 'li', 'میکرو': 'micro', 'iphone': 'ایفون', 'ifon': 'ایفون', 'aifon': 'ایفون', 'samsung': 'سامسونگ', 'galaxy': 'گلکسی', 'xiaomi': 'شیائومی', 'شیاومی': 'شیائومی', 'redmi': 'ردمی', 'poco': 'پوکو', 'pro': 'پرو', 'max': 'مکس', 'plus': 'پلاس', 'mini': 'مینی', 'ultra': 'اولترا', 'الترا': 'اولترا', 'cable': 'کابل', 'kabl': 'کابل', 'وایرلس': 'بیسیم', 'wireless': 'بیسیم', 'case': 'قاب', 'cover': 'قاب', 'کاور': 'قاب', 'کیس': 'قاب', 'ghab': 'قاب', 'glass': 'گلس', 'شارژر': 'شارژ', 'اداپتور': 'شارژ', 'کلگی': 'شارژ', 'charger': 'شارژ', 'adapter': 'شارژ', 'sharjer': 'شارژ', 'handsfree': 'هندزفری', 'headphone': 'هدفون', 'هدست': 'هدفون', 'airpods': 'ایرپاد', 'airpod': 'ایرپاد', 'ایربادز': 'ایرپاد', 'powerbank': 'پاوربانک', 'magsafe': 'مگسیف', 'apple': 'اپل', 'watch': 'واچ', 'ipad': 'ایپد', 'آیپد': 'ایپد', 'speaker': 'اسپیکر', 'holder': 'هولدر', 'mcdodo': 'مکدودو', 'white': 'سفید', 'black': 'مشکی', 'سیاه': 'مشکی', 'یواسبی': 'usb', 'تایپسی': 'c', 'موبایل': 'گوشی', 'موبایلها': 'گوشی', 'گوشیها': 'گوشی', 'گوشیهای': 'گوشی', 'موبایلهای': 'گوشی', 'mobile': 'گوشی', 'phone': 'گوشی', 'phones': 'گوشی', 'تلفن': 'گوشی', 'ناتینگ': 'nothing', 'nothingphone':'nothing', 'ناتینک':'nothing', 'orange':'نارنجی','blue':'ابی','silver':'نقره','natural':'نچرال','desert':'دزرت','titanium':'تیتانیوم','رجیسترشده':'رجیستر','اکبند':'اکبند','انک':'انکر','anker':'انکر','baseus':'بیسوس','ugreen':'یوگرین' };
   const STOP = new Set(['چند', 'چندتا', 'چقدر', 'چنده', 'دارم', 'داریم', 'داره', 'دارد', 'هست', 'است', 'هستن', 'کو', 'کجاست', 'لطفا', 'نشون', 'نشان', 'بده', 'بگو', 'ببینم', 'کدوم', 'کدام', 'چی', 'چه', 'همه', 'لیست', 'فهرست', 'ها', 'های', 'رو', 'را', 'از', 'برای', 'با', 'و', 'یه', 'در', 'به', 'تو', 'من', 'مون', 'ام', 'شده', 'اند', 'میخوام', 'می', 'خواهم', 'کن', 'بیار', 'اون', 'این', 'عدد', 'تومن', 'تومان', 'ریال', 'کجا', 'چطور', 'کالا', 'کالاها', 'کالاهای', 'جنس', 'اجناس', 'محصول', 'محصولات', 'مشتری', 'مشتریان', 'شخص', 'اقای', 'اقا', 'خانم', 'اخرین', 'جدید', 'جدیدترین', 'لطفاً', 'باید', 'بدم', 'بدیم', 'کنم', 'کنیم', 'کالاهایی', 'چیزهایی', 'چیا', 'چیه', 'کدومها', 'هایی', 'ای', 'بیشتر', 'کمتر', 'تایپ', 'چقدره', 'چقد', 'چقدری', 'کیه', 'هستش', 'میشه', 'شد', 'بود', 'بوده', 'الان', 'فعلا', 'فعلی', 'کل', 'جمع', 'که', 'نیست', 'نیستن', 'نیستند', 'نداره', 'ندارن', 'ندارم', 'نداریم', 'باشه', 'بودیم', 'بودم', 'زدیم', 'زدم', 'شماره', 'شمارهی', 'یعنی', 'همون', 'همین', 'اینا', 'اونا', 'چیزی', 'چیزایی']);
   const INTENT = {
     stock: ['موجودی', 'موجود', 'انبار', 'مونده', 'باقی', 'تعداد', 'چندتا'], out: ['ناموجود', 'تمامشده', 'تموم', 'تمام', 'نداریم', 'صفر'], price: ['قیمت', 'نرخ', 'فی', 'چنده'],
@@ -712,7 +714,7 @@
   };
   const isNumTok = t => /^\d/.test(t);
   const ACC_HEADS = new Set(['قاب', 'گلس', 'محافظ', 'کابل', 'شارژ', 'هولدر', 'پایه', 'نگهدارنده', 'باتری', 'بند', 'کیف', 'جاکارتی', 'مبدل', 'پاپ']);
-  function editLe(a, b, max) { if (Math.abs(a.length - b.length) > max) return false; let prev = Array.from({ length: b.length + 1 }, (_, j) => j); for (let i = 1; i <= a.length; i++) { const cur = [i]; let mn = i; for (let j = 1; j <= b.length; j++) { cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); if (cur[j] < mn) mn = cur[j]; } if (mn > max) return false; prev = cur; } return prev[b.length] <= max; }
+  function editLe(a, b, max) { if(max>=1 && a.length===b.length && a.length>=4){let i=0;while(i<a.length&&a[i]===b[i])i++;if(i+1<a.length&&a[i]===b[i+1]&&a[i+1]===b[i]&&a.slice(i+2)===b.slice(i+2))return true;} if (Math.abs(a.length - b.length) > max) return false; let prev = Array.from({ length: b.length + 1 }, (_, j) => j); for (let i = 1; i <= a.length; i++) { const cur = [i]; let mn = i; for (let j = 1; j <= b.length; j++) { cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); if (cur[j] < mn) mn = cur[j]; } if (mn > max) return false; prev = cur; } return prev[b.length] <= max; }
   // how well one query word matches one indexed word (0..1)
   function tokMatch(q, t) {
     if (q === t) return 1;
@@ -1117,13 +1119,17 @@
     const outQ = has(INTENT.out) || (has(['موجود', 'موجودی']) && has(['نیست', 'نیستن', 'نیستند', 'نداریم', 'ندارم', 'نداره', 'ندارن']));
     const q3 = (intent, ans) => { res.intent = intent; res.answer = ans; res.people = ppl.slice(0, 3).map(x => x.p); return res; };
 
+    if(res.partial && pTerms.some(isNumTok) && !personFirst && (tradeBuy||tradeSell||has(INTENT.price)||has(INTENT.stock)||has(INTENT.metric)||F.cmd)){
+      res.intent='find';res.products=decorate(prods.slice(0,30));res.suggestion=didYouMean(ix,pTerms);return res;
+    }
+
     // ── commands: «فاکتور فروش ۲ تا آیفون ۱۶ برای علی»، «دریافت ۵ میلیون از رضا» ──
     const moneyCmd = (has(['دریافت']) || has(['پرداخت'])) && persIds && (U.amount || (terms.length && U.tokens.some(t => /^\d{4,}$/.test(t)))) && !F.howmuch && !F.howmany && !F.who && !rg;
     if ((F.cmd && !F.howmany && !F.howmuch && !F.who && !F.last && !has(['فاکتورها', 'فاکتورهای', 'شده']) && (has(['فاکتور', 'فروش', 'خرید', 'دریافت', 'پرداخت']) || F.buy1 || F.sell || has(['بفروش', 'بخر']))) || moneyCmd) {
       const act = has(['دریافت']) ? 'receipt' : has(['پرداخت']) ? 'payment' : (has(['خرید']) || has(['بخر']) || F.buy1) && !has(['فروش', 'بفروش']) ? 'purchase' : 'sale';
       let amount = U.amount; if (!amount && (act === 'receipt' || act === 'payment')) { const n = U.tokens.find(t => /^\d{4,}$/.test(t)); if (n) amount = Core.parseMoney(n); }
-      const items = act === 'sale' || act === 'purchase' ? (prods.length && pTerms.length ? [{ p: prods[0].p, qty: U.qty || 1 }] : []) : [];
-      return q3('cmd', { kind: 'cmd', act, person: ppl.length && (personFirst || split) ? ppl[0].p : null, items, amount: amount || 0, alts: prods.slice(1, 4).map(x => x.p) });
+      const items = act === 'sale' || act === 'purchase' ? (prods.length && pTerms.length && !res.partial ? [{ p: prods[0].p, qty: U.qty || 1 }] : []) : [];
+      return q3('cmd', { kind: 'cmd', act, person: ppl.length && (personFirst || split) && !ppl[0].p.archived ? ppl[0].p : null, items, amount: amount || 0, alts: prods.slice(1, 4).map(x => x.p) });
     }
     // ── compare two periods ──
     if (F.cmp || (U.range && U.range2)) {
@@ -1159,7 +1165,7 @@
     if (F.exp && !prodIds) {
       const et = pTerms.filter(t => !isNumTok(t)), r = rg || (et.length ? {} : Core.periodRange('mtd', today)), lbl = label || (et.length ? 'از ابتدا' : 'این ماه');
       let list = st.expenses.filter(e => (!r.from || e.date >= r.from) && (!r.to || e.date <= r.to));
-      if (et.length) { const f2 = list.filter(e => et.every(t => Core.sTokens(e.title + ' ' + (e.category || '') + ' ' + (e.note || '')).some(x => tokMatch(t, x) >= 0.55))); if (f2.length) list = f2; }
+      if (et.length) { const f2 = list.filter(e => et.every(t => Core.sTokens(e.title + ' ' + (e.category || '') + ' ' + (e.note || '')).some(x => tokMatch(t, x) >= 0.55))); list = f2; }
       const cats = {}; list.forEach(e => { const c = e.category || e.title; cats[c] = (cats[c] || 0) + e.amount; });
       list.sort((x, y) => (x.date < y.date ? 1 : -1));
       return q3('expenses', { kind: 'expenses', rows: list.slice(0, 40), n: list.length, total: list.reduce((t, e) => t + e.amount, 0), cats: Object.keys(cats).map(c => ({ c, v: cats[c] })).sort((x, y) => y.v - x.v).slice(0, 8), label: lbl, from: r.from, to: r.to });
@@ -1231,6 +1237,7 @@
     if (has(INTENT.balance) || (sup && sup.by === 'debt')) {
       res.intent = 'balance'; const bal = Core.balances(st);
       const list = ppl.length ? ppl.map(x => x.p) : st.people.slice().filter(p => (has(['طلبکار', 'طلبکاره', 'طلبکارها', 'بستانکار', 'بستانکارها']) ? bal[p.id] < 0 : bal[p.id] > 0)).sort((a, b) => Math.abs(bal[b.id] || 0) - Math.abs(bal[a.id] || 0));
+      if (terms.length && !ppl.length) list.length=0;
       if (U.cond && U.cond.money) { const v = U.cond.v; for (let i = list.length - 1; i >= 0; i--) { const b = Math.abs(bal[list[i].id] || 0); if (U.cond.op === '>' ? b < v : b > v) list.splice(i, 1); } }
       res.answer = { kind: 'balance', rows: list.slice(0, 30).map(p => ({ p, b: bal[p.id] || 0 })), total: list.length, sum: list.reduce((t, p) => t + Math.abs(bal[p.id] || 0), 0) };
       return res;
@@ -1428,7 +1435,7 @@
     st.invoices.forEach(inv => ev.push({ date: inv.date, id: inv.id, inv }));
     st.adjusts.forEach(a => ev.push({ date: a.date, id: a.id, adj: a }));
     const op = e => (e.adj && e.adj.opening ? 0 : 1); // opening stock first on its day
-    ev.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : op(a) - op(b) || a.id - b.id);
+    ev.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : op(a) - op(b) || eventOrder(a) - eventOrder(b) || a.id - b.id);
     // numbered units of a serial product: s.units = Map(serial → unit cost, null before the cut-over date)
     const unitsOf = s => s.units || (s.units = new Map());
     const trim = s => { const u = unitsOf(s), max = Math.max(0, Math.floor(s.stock + 1e-9)); while (u.size > max) u.delete(u.keys().next().value); };
@@ -1523,6 +1530,37 @@
   }
   const stockErrText = (st, e) => { const p = byId(st.products, e.productId); return 'موجودی «' + (p ? p.name : '؟') + '» کافی نیست (موجودی: ' + Core.fmtQty(Math.max(e.have, 0)) + '، نیاز: ' + Core.fmtQty(e.need) + ').'; };
   Core.stockErrText = stockErrText;
+  // The invoice already owns its old outgoing quantity. Never reserve it twice in the editor.
+  Core.invoiceStockView = function(st, editId, warehouse) {
+    const old = byId(st.invoices, editId), wh = warehouse == null ? mainWh(st) : warehouse;
+    const multi = Core.multiWh(st), quantities = multi ? (Core.whStock(st)[wh] || {}) : Core.replay(st).stock;
+    const reserved = new Map();
+    if (old && ['sale','purchase_return'].includes(old.type) && (!multi || whOf(st,old) === wh))
+      old.items.forEach(l => reserved.set(l.productId, r3((reserved.get(l.productId) || 0) + l.qty)));
+    return pid => { const current = multi ? (quantities[pid] || 0) : ((quantities[pid] || {}).stock || 0), prior = reserved.get(pid) || 0;
+      return {current, prior, available:r3(current + prior)}; };
+  };
+  function editStockFailure(st, old, candidate, e, warehouseError) {
+    const doc = e.invoiceId === candidate.id ? candidate : e.invoiceId ? byId(st.invoices,e.invoiceId) : e.adjId ? byId(st.adjusts,e.adjId) : byId(st.whTx || [],e.whTx);
+    const title = warehouseError ? whErrText(st,e) : stockErrText(st,e);
+    const current = Core.invoiceStockView(st, old.id, warehouseError ? e.wh : whOf(st,candidate))(e.productId);
+    let message = 'با این تغییر موجودی انبار منفی می‌شود. ' + title;
+    if (doc) message += ' تاریخ کسری: ' + Core.fmtDate(doc.date) + (e.invoiceId ? '؛ فاکتور شماره ' + doc.no : '') + '.';
+    message += ' موجودی فعلی (پیش از ویرایش): ' + Core.fmtQty(current.current) + '؛ تعداد قبلاً ثبت‌شده در این فاکتور: ' + Core.fmtQty(current.prior) + '.';
+    // Only ordinary goods, only unchanged date; verify the entire proposed history before offering a retry.
+    const eligible = candidate.type === 'sale' && candidate.date === old.date && e.invoiceId === old.id &&
+      old.items.concat(candidate.items).every(l => !Core.serialRequired(st,byId(st.products,l.productId)) && !Core.extractSerials(l.note).length);
+    let canReorder = false;
+    if (eligible && Number.isSafeInteger(st.seq)) {
+      const test = Object.assign({},candidate,{stockOrder:st.seq});
+      const trial = Object.assign({},st,{invoices:st.invoices.map(i=>i.id===old.id?test:i)});
+      canReorder = !Core.replay(trial).errors.length && !whCheck(trial);
+    }
+    if (canReorder) message += ' کالا با جابه‌جایی ترتیب ثبت همین فاکتور به انتهای همان روز قابل ثبت است. بهای تمام‌شده ممکن است دوباره محاسبه شود.';
+    else message += ' تاریخ ورود کالا، انبار و ترتیب ثبت را بررسی کنید. اگر فروش قلم جدید در روز دیگری انجام شده، آن را با تاریخ واقعی در فاکتور جدا ثبت کنید.';
+    return {ok:false,error:message,stockIssue:true,canReorder};
+  }
+
 
   Core.nextInvoiceNo = function (st, type) { let m = 0; st.invoices.forEach(i => { if (type && i.type !== type) return; const n = parseInt(Core.toEn(i.no), 10); if (n > m) m = n; }); return String(m + 1); };
 
@@ -1583,7 +1621,13 @@
     if (st.invoices.some(i => i.id !== id && i.no === no && i.type === old.type)) return err('شماره فاکتور تکراری است.');
     const inv = { id, no, type: old.type, personId: d.personId, date: d.date, items, discount, note: String(d.note || '').trim() }; if (vr > 0) inv.vatRate = vr;
     const wh = d.wh === undefined ? (old.wh != null ? old.wh : null) : validWh(st, d.wh); if (wh === undefined) return err('انبار انتخاب‌شده معتبر نیست.'); if (wh != null && wh !== mainWh(st)) inv.wh = wh;
-    for (const k of Object.keys(old)) if (!(k in inv) && !['items', 'wh', 'vatRate'].includes(k)) inv[k] = old[k]; // keep other fields (who made it, …)
+    for (const k of Object.keys(old)) if (!(k in inv) && !['items', 'wh', 'vatRate', 'stockOrder'].includes(k)) inv[k] = old[k]; // keep other fields (who made it, …)
+    if (old.date === inv.date && stockOrder(old) !== old.id) inv.stockOrder = old.stockOrder;
+    // Explicit, same-day stock-order correction; never silently change date, invoice ID or serial history.
+    if (d.reorderStock === true) {
+      if (inv.type !== 'sale' || inv.date !== old.date || old.items.concat(items).some(l => Core.serialRequired(st,byId(st.products,l.productId)) || Core.extractSerials(l.note).length)) return err('تغییر ترتیب ثبت فقط برای فروش غیرسریالی در همان تاریخ مجاز است.');
+      inv.stockOrder = st.seq;
+    }
     const tot = Core.invoiceTotals(inv);
     if (tot.total <= 0 && tot.sub <= 0) return err('جمع فاکتور صفر است.');
     if (discount > tot.sub) return err('تخفیف از جمع فاکتور بیشتر است.');
@@ -1597,8 +1641,10 @@
     const bakInv = st.invoices;
     st.invoices = st.invoices.map(i => i.id === id ? inv : i);
     const rp = Core.replay(st);
-    if (rp.errors.length) { st.invoices = bakInv; return err('با این تغییر موجودی انبار منفی می‌شود. ' + stockErrText(st, rp.errors[0])); }
-    const we = whCheck(st); if (we) { st.invoices = bakInv; return err('با این تغییر موجودی انبار منفی می‌شود. ' + we); }
+    if (rp.errors.length) { st.invoices = bakInv; return editStockFailure(st, old, inv, rp.errors[0], false); }
+    const we = Core.multiWh(st) ? whReplay(st).errors[0] : null;
+    if (we) { st.invoices = bakInv; return editStockFailure(st, old, inv, we, true); }
+    if (d.reorderStock === true) st.seq++; // reserve a unique ordering number, not a document ID
     const label = Core.TYPE_FA[inv.type] + ' - فاکتور ' + no;
     if (main) Object.assign(main, { personId: inv.personId, amount: tot.total, date: inv.date, desc: label });
     else st.tx.push({ id: nid(st), personId: inv.personId, kind: INV_KIND[inv.type], amount: tot.total, type: 'invoice', desc: label, date: inv.date, ref: id, group: null, method: null });
@@ -2601,7 +2647,7 @@
     st.adjusts.forEach(a => ev.push({ date: a.date, id: a.id, adj: a }));
     (st.whTx || []).forEach(x => ev.push({ date: x.date, id: x.id, wt: x }));
     const op = e => (e.adj && e.adj.opening ? 0 : 1);
-    ev.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : op(a) - op(b) || a.id - b.id);
+    ev.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : op(a) - op(b) || eventOrder(a) - eventOrder(b) || a.id - b.id);
     for (const e of ev) {
       if (e.inv) { const w = whOf(st, e.inv), sg = e.inv.type === 'purchase' || e.inv.type === 'sale_return' ? 1 : -1; e.inv.items.forEach(l => { const v = add(w, l.productId, sg * l.qty); if (sg < 0 && v < -1e-9) errors.push({ wh: w, productId: l.productId, need: l.qty, have: r3(v + l.qty), invoiceId: e.inv.id }); }); }
       else if (e.adj) { const w = whOf(st, e.adj), v = add(w, e.adj.productId, e.adj.qty); if (e.adj.qty < 0 && v < -1e-9) errors.push({ wh: w, productId: e.adj.productId, need: -e.adj.qty, have: r3(v - e.adj.qty), adjId: e.adj.id }); }
@@ -2652,7 +2698,7 @@
   Core.serialWh = function (st) {
     const at = new Map(), ev = [];
     st.invoices.forEach(inv => ev.push({ date: inv.date, id: inv.id, inv })); (st.whTx || []).forEach(x => ev.push({ date: x.date, id: x.id, wt: x }));
-    ev.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : a.id - b.id);
+    ev.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : eventOrder(a) - eventOrder(b) || a.id - b.id);
     for (const e of ev) {
       if (e.inv) { const w = whOf(st, e.inv), inn = e.inv.type === 'purchase' || e.inv.type === 'sale_return'; e.inv.items.forEach(l => Core.extractSerials(l.note).forEach(sn => { if (inn) at.set(sn, w); else at.delete(sn); })); }
       else e.wt.items.forEach(l => Core.extractSerials(l.note).forEach(sn => { if (at.has(sn)) at.set(sn, e.wt.to); }));
@@ -2663,7 +2709,7 @@
   function serialMoveError(st, x) {
     const at = new Map(), ev = [];
     st.invoices.forEach(inv => ev.push({ date: inv.date, id: inv.id, inv })); (st.whTx || []).forEach(y => ev.push({ date: y.date, id: y.id, wt: y }));
-    ev.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : a.id - b.id);
+    ev.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : eventOrder(a) - eventOrder(b) || a.id - b.id);
     for (const e of ev) {
       if (e.inv) { const w = whOf(st, e.inv), inn = e.inv.type === 'purchase' || e.inv.type === 'sale_return'; e.inv.items.forEach(l => Core.extractSerials(l.note).forEach(sn => { if (inn) at.set(sn, w); else at.delete(sn); })); continue; }
       for (const l of e.wt.items) for (const sn of Core.extractSerials(l.note)) {
@@ -2686,6 +2732,7 @@
     }
     st.tx.forEach(t => { if (!byId(st.people, t.personId)) (detailed?add('تراکنش بدون شخص','tx',t.id):add('تراکنش بدون شخص: شناسه داخلی '+ t.id)); if (!(t.amount > 0)) (detailed?add('مبلغ نامعتبر در تراکنش','tx',t.id):add('مبلغ نامعتبر در تراکنش شناسه داخلی '+ t.id)); if (t.kind !== 'debit' && t.kind !== 'credit') (detailed?add('نوع نامعتبر در تراکنش','tx',t.id):add('نوع نامعتبر در تراکنش شناسه داخلی '+ t.id)); if (!Core.validIso(t.date)) (detailed?add('تاریخ نامعتبر در تراکنش','tx',t.id):add('تاریخ نامعتبر در تراکنش شناسه داخلی '+ t.id)); if (t.ref && !byId(st.invoices, t.ref)) (detailed?add('تراکنش یتیم فاکتور','tx',t.id):add('تراکنش یتیم فاکتور: شناسه داخلی '+ t.id)); });
     st.invoices.forEach(i => {
+      if (i.stockOrder != null && (!Number.isSafeInteger(i.stockOrder) || i.stockOrder <= i.id || i.stockOrder >= st.seq)) add('ترتیب ثبت انبار نامعتبر: ' + i.no,'inv',i.id);
       if (!byId(st.people, i.personId)) add('فاکتور بدون شخص: ' + i.no,'inv',i.id);
       i.items.forEach(l => { if (!byId(st.products, l.productId)) add('قلم بدون کالا در فاکتور ' + i.no,'inv',i.id); });
       const main = (txByRef(st).get(i.id) || []).filter(t => t.type === 'invoice'); const tot = Core.invoiceTotals(i).total;
@@ -2740,6 +2787,7 @@
     for (const e of d.expenses) if (!METHODS[e.method]) e.method = fixM(e.method);
     if (!Number.isInteger(d.seq)) d.seq = 1;
     let maxId = 0; for (const k of ['people', 'products', 'invoices', 'tx', 'expenses', 'cheques', 'adjusts', 'accounts', 'acctTx', 'recons', 'vouchers', 'whTx', 'warehouses', 'tafsil', 'combined']) for (const x of (d[k] || [])) { const v = +x.id || 0; if (v > maxId) maxId = v; }
+    for (const i of d.invoices) if (Number.isSafeInteger(i.stockOrder)) maxId = Math.max(maxId,i.stockOrder);
     if (d.seq <= maxId) d.seq = maxId + 1;
     Core.migrate(d);
     const probs = Core.audit(d); if (probs.length) return err('فایل پشتیبان ناسازگار است: ' + probs[0]);
