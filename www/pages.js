@@ -407,7 +407,13 @@ function pageNewInvoice(type, preset) {
           $('[name=qty]',row).value=String(v.qty ?? '1'); $('[name=price]',row).value=String(v.price ?? ''); $('[name=sn]',row).value=String(v.note ?? '');
         }); if (!$$('.it-row',f).length) addRow();
       },
-      afterRestore:()=>{mixedInvoiceRefresh(f);calcInvoice();}
+      afterRestore: () => {
+        const restoredPerson = Core.byId(S.people, +f.pid.value);
+        $('#nf-p', f).textContent = restoredPerson ? restoredPerson.name : 'انتخاب شخص…';
+        $('#nf-px', f).hidden = !restoredPerson;
+        mixedInvoiceRefresh(f);
+        calcInvoice();
+      }
     });
   } };
 }

@@ -1,4 +1,5 @@
 import os
+import re
 from pathlib import Path
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -57,6 +58,18 @@ with ThreadingHTTPServer(('127.0.0.1',0),partial(Handler,directory=assets)) as s
             if action=='sale':
                 page.locator('.invoice-payment summary').click()
                 page.locator('[data-act=payFull]').click()
+                expect(page.locator('#invoice-pay-value')).to_have_text('تسویه کامل')
+                page.locator('.invoice-options summary').click()
+                note = page.locator('#nf [name=note]')
+                note.fill('یادداشت پیش‌نویس')
+                note.blur()
+                expect(page.locator('#main')).not_to_have_class(re.compile(r'fq-form-editing'))
+                page.locator('#nf .draft-cancel').click()
+                page.locator('#draft-exit-keep').click()
+                page.locator('.nav [data-nav=home]').click()
+                page.locator('#main [data-act=resumeDraft]').click()
+                expect(page.locator('#nf-p')).to_have_text(person)
+                expect(page.locator('#nf [name=note]')).to_have_value('یادداشت پیش‌نویس')
                 expect(page.locator('#invoice-pay-value')).to_have_text('تسویه کامل')
             save.click()
             expect(main).to_have_attribute('data-page','inv')
