@@ -17,21 +17,33 @@ const backTo = h => '<button class="back" data-act="go" data-h="' + h + '">‹ �
 
 /* ─────────── HOME ─────────── */
 function pageHome() {
-  const t = today(), hide = homeHidden();
+  const t = today();
   const days = S.settings.lastBackup ? Core.diffDays(S.settings.lastBackup, t) : null;
   const hasData = S.people.length || S.invoices.length || S.tx.length;
   let h = '';
   const guide = guideCard();
   if (S.settings.auditIssues > 0 && isAdmin()) h += '<div class="alert warn">' + ico('alert') + 'بررسی خودکار هفتگی ' + fa(S.settings.auditIssues) + ' ناهماهنگی در اطلاعات پیدا کرد. <button class="lnk" data-act="audit">جزئیات</button></div>';
+  h += '<div class="home-search"><button class="gsbar" data-act="go" data-h="#/search">' + ico('search') + '<span><b>جستجوی هوشمند</b><small>شخص، کالا، فاکتور یا سؤال حسابداری</small></span><i aria-hidden="true">‹</i></button></div>';
+  const primary = [[true, 'sale', 'receipt', 'فاکتور فروش'], [can('purchase'), 'purchase', 'cart', 'فاکتور خرید']].filter(x => x[0]);
+  const quick = [
+    [can('money'), 'quickTx', 'receipt', 'in', 'دریافت'],
+    [can('money'), 'quickTx', 'payment', 'out', 'پرداخت'],
+    [can('money') && feat('cheques'), 'addCheque', '', 'cheque', 'ثبت چک'],
+    [can('money') && feat('expenses'), 'addExpense', '', 'wallet', 'هزینه'],
+    [can('money') && feat('transfer'), 'transfer', '', 'transfer', 'حواله'],
+    [can('money') && feat('cheques'), 'spendChequeHome', '', 'cheque', 'خرج چک']
+  ].filter(x => x[0]);
+  h += '<section class="hact" aria-label="ثبت عملیات"><div class="hbig">' + primary.map(([, type, icon, label]) =>
+    '<button class="hq2 home-primary" data-act="newInv" data-t="' + type + '">' + ico(icon) + '<span>' + label + '</span><i aria-hidden="true">‹</i></button>'
+  ).join('') + '</div>' + (quick.length ? '<div class="hsmall">' + quick.map(([, act, type, icon, label]) =>
+    '<button class="hq2" data-act="' + act + '"' + (type ? ' data-t="' + type + '"' : '') + '>' + ico(icon) + '<span>' + label + '</span></button>'
+  ).join('') + '</div>' : '') + '</section>';
+  const tools = [
+    routeAllowed('vouchers') ? '<button class="btn ghost fq-home-docs" data-act="docGo" data-f="all" data-home="1">' + ico('file') + 'اسناد ثبت‌شده</button>' : '',
+    can('reports') ? '<button class="btn ghost" data-act="go" data-h="#/safety">' + ico('shield') + 'کنترل خطا</button>' : ''
+  ].filter(Boolean);
+  if (tools.length) h += '<div class="home-tools">' + tools.join('') + '</div>';
   if (can('backup') && hasData && (days === null || days > 7)) h += '<div class="alert warn">' + ico('save') + (days === null ? 'هنوز پشتیبان نگرفته‌اید.' : 'آخرین پشتیبان ' + fa(days) + ' روز پیش بوده.') + ' <button class="lnk" data-act="saveLocal">ذخیره کن</button></div>';
-  h += '<button class="gsbar" data-act="go" data-h="#/search">' + ico('search') + '<span>جستجو یا سؤال: «آیفون ۱۶ از کی خریدیم»…</span></button>';
-  if (can('reports')) h += '<div class="fq-smart-actions"><button class="btn ghost" data-act="go" data-h="#/safety">' + ico('shield') + 'کنترل خطا</button></div>';
-  // one tap to every everyday job
-  const big = [[true, 'newInv', 'sale', 'receipt', 'فروش', 'green'], [can('purchase'), 'newInv', 'purchase', 'cart', 'خرید', 'blue']].filter(x => x[0]);
-  const small = [ [can('money'), 'quickTx', 'receipt', 'in', 'دریافت'], [can('money'), 'quickTx', 'payment', 'out', 'پرداخت'], [can('money') && feat('cheques'), 'addCheque', '', 'cheque', 'ثبت چک'], [can('money') && feat('cheques'), 'spendChequeHome', '', 'cheque', 'خرج چک'], [can('money') && feat('transfer'), 'transfer', '', 'transfer', 'حواله'], [can('money') && feat('expenses'), 'addExpense', '', 'wallet', 'هزینه'], [true, 'newInv', 'sale_return', 'ret', 'برگشتی']].filter(x => x[0]);
-  const btn = (x, cls) => '<button class="hq2 ' + (cls || '') + '" data-act="' + x[1] + '"' + (x[2] ? ' data-t="' + x[2] + '"' : '') + '>' + ico(x[3]) + '<span>' + x[4] + '</span></button>';
-  h += '<div class="hact">' + (big.length ? '<div class="hbig">' + big.map(x => btn(x, x[5])).join('') + '</div>' : '') + (small.length ? '<div class="hsmall">' + small.map(x => btn(x)).join('') + '</div>' : '') + '</div>';
-  if (routeAllowed('vouchers')) h += '<button class="btn ghost fq-home-docs" data-act="docGo" data-f="all" data-home="1">'+ico('file')+'اسناد ثبت‌شده</button>';
   const draftNames = { 'invoice:sale':'فاکتور فروش', 'invoice:purchase':'فاکتور خرید', 'invoice:sale_return':'برگشت از فروش', 'invoice:purchase_return':'برگشت از خرید', 'transfer:new':'حواله بین اشخاص', 'bank-transfer:new':'انتقال بین بانک و صندوق', 'cheque:new':'ثبت چک', 'cheque:legacy:new':'چک / قسط یادآور', 'expense:new':'ثبت هزینه', 'tx:receipt:new':'دریافت', 'tx:payment:new':'پرداخت', 'tx:manual:new':'تراکنش حساب', 'person:new':'ثبت شخص جدید', 'product:new':'ثبت کالای جدید', 'product:invoice:new':'کالای جدید داخل فاکتور', 'account:bank:new':'حساب بانکی جدید', 'account:cash:new':'صندوق جدید', 'voucher:new':'سند حسابداری جدید', 'warehouse-transfer:new':'حواله انتقال انبار', 'warehouse:new':'انبار جدید' };
   const drafts = Drafts.list().filter(x => (draftNames[x.kind] || x.kind.startsWith('invoice:edit:')) &&
     (!x.kind.startsWith('invoice:purchase') || can('purchase')) &&
@@ -50,7 +62,7 @@ function pageHome() {
   if (re) todo.push('<button class="chip" data-act="go" data-h="#/stock">' + ico('package') + fa(re) + ' کالا نیاز به سفارش</button>');
   if (todo.length) h += '<div class="chips wrap htodo">' + todo.join('') + '</div>';
   // more shortcuts
-  const sc = [[can('money'), 'mixedChoose', '', 'transfer', 'دریافت و پرداخت ترکیبی'], [can('backup'), 'saveLocal', '', 'save', 'ذخیره اطلاعات'], [can('reports'), 'go', '#/reports', 'chart', 'گزارش‌ها'], [routeAllowed('vouchers'), 'docGo', 'money', 'file', 'اسناد دریافت و پرداخت'], [routeAllowed('vouchers'), 'docGo', 'all', 'listplus', 'اسناد حسابداری'], [feat('cheques'), 'go', '#/cheques', 'cheque', 'چک‌ها'], [true, 'go', '#/stock', 'up', 'تحلیل انبار'], [can('people'), 'addPerson', '', 'user', 'شخص جدید'], [can('warehouse'), 'addProduct', '', 'package', 'کالای جدید'], [can('purchase'), 'newInv', 'purchase_return', 'ret', 'برگشت از خرید']].filter(x => x[0]);
+  const sc = [[can('money'), 'mixedChoose', '', 'transfer', 'دریافت و پرداخت ترکیبی'], [can('backup'), 'saveLocal', '', 'save', 'ذخیره اطلاعات'], [can('reports'), 'go', '#/reports', 'chart', 'گزارش‌ها'], [routeAllowed('vouchers'), 'docGo', 'money', 'file', 'اسناد دریافت و پرداخت'], [true, 'newInv', 'sale_return', 'ret', 'برگشت از فروش'], [feat('cheques'), 'go', '#/cheques', 'cheque', 'چک‌ها'], [true, 'go', '#/stock', 'up', 'تحلیل انبار'], [can('people'), 'addPerson', '', 'user', 'شخص جدید'], [can('warehouse'), 'addProduct', '', 'package', 'کالای جدید'], [can('purchase'), 'newInv', 'purchase_return', 'ret', 'برگشت از خرید']].filter(x => x[0]);
   h += '<details class="ui2-home-more"><summary>' + ico('grid') + 'عملیات بیشتر</summary><div class="hsc">' + sc.map(x => '<button class="chip" data-act="' + x[1] + '"' + (x[1] === 'go' ? ' data-h="' + x[2] + '"' : x[1] === 'docGo' ? ' data-f="' + x[2] + '"' : x[2] ? ' data-t="' + x[2] + '"' : '') + '>' + ico(x[3]) + x[4] + '</button>').join('') + '</div></details>';
   const recent = S.invoices.slice().sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : b.id - a.id).slice(0, 3);
   if (recent.length) h += '<div class="card flush hrec"><div class="ch">آخرین فاکتورها <button class="lnk" data-act="go" data-h="#/invoices">همه</button></div>' + recent.map(i => invRow(i)).join('') + '</div>';
@@ -229,11 +241,11 @@ function pagePerson(id) {
 function txForm(type, personId, tx, pre) {
   const titles = { receipt: 'دریافت از شخص', payment: 'پرداخت به شخص', manual: 'ثبت دستی در حساب' };
   const t = tx ? tx.type : type; const isPay = t === 'receipt' || t === 'payment';
-  const sh = sheet(tx ? 'ویرایش تراکنش' : titles[t], '<form id="tf"><label class="fld"><span>شخص</span><button type="button" class="inp pick" id="tf-p">' + esc(personId ? personName(personId) : 'انتخاب شخص…') + '</button></label>' +
+  const sh = sheet(tx ? 'ویرایش تراکنش' : titles[t], '<form id="tf" class="transaction-form" data-type="' + t + '"><label class="fld"><span>شخص</span><button type="button" class="inp pick" id="tf-p">' + esc(personId ? personName(personId) : 'انتخاب شخص…') + '</button></label>' +
     (t === 'manual' ? '<label class="fld"><span>نوع</span><select class="inp" name="kind"><option value="debit">او به من بدهکار شد (طلب من زیاد شود)</option><option value="credit">من به او بدهکار شدم (بدهی من زیاد شود)</option></select></label>' : '') +
     moneyField('amount', tx ? tx.amount : 0, 'مبلغ (' + UNIT() + ')') + (personId && !tx && isPay ? '<button type="button" class="lnk" id="tf-full">تسویه کامل مانده</button>' : '') +
     (isPay ? acctSel(tx ? tx.acct : (pre && pre.acct)) : '') + dateField('date', tx ? tx.date : today()) + '<label class="fld"><span>شرح</span><input class="inp" name="desc" value="' + esc(tx ? tx.desc : '') + '"></label>' +
-'<button class="btn blue" type="submit">ثبت</button></form>');
+'<button class="btn transaction-submit" type="submit">' + (tx ? 'ذخیره تغییرات' : t === 'receipt' ? 'ثبت دریافت' : t === 'payment' ? 'ثبت پرداخت' : 'ثبت تراکنش') + '</button></form>');
   const f = sh.q('#tf'); if (tx && f.kind) f.kind.value = tx.kind;
   const txDraft = Drafts.attachSheet(sh,'tx:'+t+':'+(tx ? 'edit:'+tx.id : 'new'), {
     getExtra:()=>({personId}), setExtra:x=>{if(x.personId && Core.byId(S.people,+x.personId)) {personId=+x.personId; sh.q('#tf-p').textContent=personName(personId);}}
@@ -362,18 +374,28 @@ function pageNewInvoice(type, preset) {
   const payLabel = type === 'sale' ? 'دریافتی همزمان' : type === 'purchase' ? 'پرداختی همزمان' : type === 'sale_return' ? 'مبلغ بازپرداخت‌شده به مشتری' : 'مبلغ دریافتی از تأمین‌کننده';
   const first = ed ? Core.firstPayment(S, ed.id) : null;
   const vatOn = ed ? (ed.vatRate > 0) : (feat('vat') && S.settings.vatOn !== false), vr = ed && ed.vatRate > 0 ? ed.vatRate : vatRateSet();
-  let h = ed ? '<div class="alert">' + ico('edit') + 'در حال ویرایش فاکتور ' + Core.TYPE_FA[type] + ' شماره ' + fa(ed.no) + '. بعد از ذخیره، حساب شخص، انبار و سود و زیان خودکار اصلاح می‌شوند.</div>' : '<div class="chips">' + Object.keys(Core.TYPE_FA).map(k => '<button type="button" class="chip' + (k === type ? ' on' : '') + '" data-act="newInv" data-t="' + k + '"' + (personId ? ' data-p="' + personId + '"' : '') + '>' + Core.TYPE_FA[k] + '</button>').join('') + '</div>';
-  h += '<form id="nf" class="card"' + (ed ? ' data-edit="' + ed.id + '"' : '') + '><input type="hidden" name="type" value="' + type + '"><input type="hidden" name="pid" value="' + (personId || '') + '"><input type="hidden" name="vr" value="' + vr + '"><div class="fld"><span>' + (isSaleSide ? 'مشتری' : 'تأمین‌کننده / فروشنده') + '</span><div class="pwrap"><button type="button" class="inp pick" id="nf-p" data-act="pickInvPerson">' + (personId ? esc(personName(personId)) : 'انتخاب شخص…') + '</button><button type="button" class="pclr" id="nf-px" data-act="clrInvPerson" aria-label="حذف شخص انتخاب‌شده"' + (personId ? '' : ' hidden') + '>' + ico('x') + '</button></div></div><div class="row2">' + dateField('date', ed ? ed.date : today()) + '<label class="fld"><span>شماره فاکتور</span><input class="inp ltr" name="no" inputmode="numeric" value="' + fa(ed ? ed.no : Core.nextInvoiceNo(S, type)) + '"></label></div>' +
+  const invoiceDate = ed ? ed.date : today(), invoiceNo = ed ? ed.no : Core.nextInvoiceNo(S, type);
+  let h = ed ? '' : '<div class="chips invoice-types" aria-label="نوع فاکتور">' + Object.keys(Core.TYPE_FA).map(k => '<button type="button" class="chip' + (k === type ? ' on' : '') + '" data-act="newInv" data-t="' + k + '"' + (personId ? ' data-p="' + personId + '"' : '') + '>' + Core.TYPE_FA[k] + '</button>').join('') + '</div>';
+  h += '<form id="nf" class="card invoice-editor"' + (ed ? ' data-edit="' + ed.id + '"' : '') + '><input type="hidden" name="type" value="' + type + '"><input type="hidden" name="pid" value="' + (personId || '') + '"><input type="hidden" name="vr" value="' + vr + '"><div class="fld"><span>' + (isSaleSide ? 'مشتری' : 'تأمین‌کننده / فروشنده') + '</span><div class="pwrap"><button type="button" class="inp pick" id="nf-p" data-act="pickInvPerson">' + (personId ? esc(personName(personId)) : 'انتخاب شخص…') + '</button><button type="button" class="pclr" id="nf-px" data-act="clrInvPerson" aria-label="حذف شخص انتخاب‌شده"' + (personId ? '' : ' hidden') + '>' + ico('x') + '</button></div></div><details class="invoice-details invoice-meta"><summary><span>تاریخ و شماره</span><small id="invoice-meta-value"></small></summary><div class="row2">' + dateField('date', invoiceDate) + '<label class="fld"><span>شماره فاکتور</span><input class="inp ltr" name="no" inputmode="numeric" value="' + esc(fa(invoiceNo)) + '"></label></div></details>' +
     (Core.multiWh(S) ? whSel(ed ? Core.whOf(S, ed) : (UI.lastWh != null && Core.whList(S).some(w => w.id === UI.lastWh && !w.archived) ? UI.lastWh : Core.mainWh(S)), 'wh', type === 'purchase' || type === 'sale_return' ? 'ورود به انبار' : 'خروج از انبار') : '') +
-    '<div class="row2 draft-tools"><button type="button" class="btn ghost" data-act="invStockPause">' + ico('search') + 'بررسی انبار</button><button type="button" class="btn ghost red" data-act="invCancel">لغو فاکتور</button></div><div class="ch">اقلام</div><div id="rows"></div><div class="row2"><button type="button" class="btn ghost" data-act="addRow">+ افزودن قلم</button><button type="button" class="btn ghost" data-act="scanInv">' + ico('scan') + 'اسکن کالا</button></div>' +
-    '<div class="sumbox"><div class="kv"><span>جمع اقلام</span><b id="s-sub">۰</b></div></div>' + moneyField('discount', ed ? ed.discount : 0, 'تخفیف (' + UNIT() + ')').replace('</span>', ' ' + help('discount') + '</span>') +
-    '<label class="chk vatchk"' + (feat('vat') || vatOn ? '' : ' hidden') + '><input type="checkbox" name="vat"' + (vatOn ? ' checked' : '') + '> ارزش افزوده (' + fa(vr) + '٪) ' + help('vat') + '</label><div class="sumbox" id="s-vatbox"><div class="kv"><span>ارزش افزوده</span><b id="s-vat">۰</b></div></div>' +
-    '<div class="sumbox"><div class="kv"><span>مبلغ نهایی</span><b class="big" id="s-tot">۰ ' + UNIT() + '</b></div><small class="mw tot" id="s-totw"></small></div>' + moneyField('paid', first ? first.amount : 0, payLabel) + '<div class="row2"><button type="button" class="lnk" data-act="payFull">تسویه کامل</button></div>' + acctSel(first ? first.acct : null) + (!ed&&can('money')&&['sale','purchase'].includes(type)?'<div class="card"><button type="button" class="btn ghost" id="mix-invoice-open">روش‌های تسویه ترکیبی</button><p class="hint" id="mix-invoice-status"></p><button type="button" class="btn ghost red" id="mix-invoice-clear" hidden>حذف روش‌های ترکیبی</button></div>':'') +
-    '<div class="kv small"><span>' + ({ sale: 'او هنوز باید به من بدهد', purchase: 'من هنوز باید به او بدهم', sale_return: 'مانده‌ای که باید به او برگردانم', purchase_return: 'مانده‌ای که او باید به من برگرداند' }[type]) + '</span><b id="s-rem">۰</b></div><label class="fld"><span>توضیحات</span><input class="inp" name="note" value="' + esc(ed ? ed.note : '') + '"></label><div class="ui2-invoice-bar"><div class="ui2-bar-total"><small>مبلغ نهایی</small><b id="ui2-total">۰</b></div><button class="btn ' + (isSaleSide ? 'green' : 'blue') + '" type="submit" id="nf-save">' + (ed ? 'ذخیره' : 'ثبت ' + Core.TYPE_FA[type]) + '</button><button type="button" class="btn ghost draft-cancel" data-act="invCancel">خروج</button></div></form>';
+    '<section class="invoice-items" aria-labelledby="invoice-items-title"><div class="invoice-items-head"><h2 id="invoice-items-title">اقلام فاکتور</h2><button type="button" class="btn ghost sm" data-act="invStockPause">' + ico('search') + 'بررسی انبار</button></div><div id="rows"></div><div class="row2 invoice-line-actions"><button type="button" class="btn ghost" data-act="addRow">' + ico('plus') + 'افزودن قلم</button><button type="button" class="btn ghost" data-act="scanInv">' + ico('scan') + 'اسکن کالا</button></div></section>' +
+    '<details class="invoice-details invoice-payment"><summary><span>تسویه فاکتور</span><small id="invoice-pay-value"></small></summary><div class="invoice-payment-fields">' + moneyField('paid', first ? first.amount : 0, payLabel) + '<button type="button" class="btn ghost sm invoice-pay-full" data-act="payFull">' + ico('check') + 'تسویه کامل</button>' + acctSel(first ? first.acct : null) +
+    (!ed && can('money') && ['sale','purchase'].includes(type) ? '<button type="button" class="btn ghost" id="mix-invoice-open">' + ico('transfer') + 'روش‌های تسویه ترکیبی</button><p class="hint" id="mix-invoice-status"></p><button type="button" class="btn ghost red" id="mix-invoice-clear" hidden>حذف روش‌های ترکیبی</button>' : '') +
+    '<div class="kv small"><span>مانده فاکتور</span><b id="s-rem">۰</b></div></div></details>' +
+    '<details class="invoice-details invoice-options"><summary><span>تخفیف، مالیات و توضیحات</span></summary><div class="kv"><span>جمع اقلام</span><b id="s-sub">۰</b></div>' + moneyField('discount', ed ? ed.discount : 0, 'تخفیف (' + UNIT() + ')').replace('</span>', ' ' + help('discount') + '</span>') +
+    '<label class="chk vatchk"' + (feat('vat') || vatOn ? '' : ' hidden') + '><input type="checkbox" name="vat"' + (vatOn ? ' checked' : '') + '> ارزش افزوده (' + fa(vr) + '٪) ' + help('vat') + '</label><div class="kv" id="s-vatbox"><span>ارزش افزوده</span><b id="s-vat">۰</b></div>' +
+    '<div class="kv"><span>مبلغ نهایی</span><b id="s-tot">۰ ' + UNIT() + '</b></div><small class="mw tot" id="s-totw"></small><label class="fld"><span>توضیحات فاکتور</span><input class="inp" name="note" value="' + esc(ed ? ed.note : '') + '"></label></details>' +
+    '<div class="ui2-invoice-bar"><div class="ui2-bar-total"><small>مبلغ نهایی</small><b id="ui2-total">۰</b></div><button class="btn invoice-submit" type="submit" id="nf-save">' + (ed ? 'ذخیره' : 'ثبت فاکتور') + '</button><button type="button" class="btn ghost draft-cancel" data-act="invCancel">خروج</button></div></form>';
   return { title: ed ? 'ویرایش فاکتور ' + fa(ed.no) : 'فاکتور ' + Core.TYPE_FA[type], html: h, back: ed ? '#/inv/' + ed.id : '#/invoices', mount: () => {
     if (ed) ed.items.forEach(l => { addRow(); const rows = $$('.it-row'), r = rows[rows.length - 1], pr = Core.byId(S.products, l.productId); r.dataset.pid = l.productId; $('.pick', r).textContent = pr ? pr.name : '—'; $('[name=qty]', r).value = fa(l.qty); $('[name=price]', r).value = Core.fmtInput((l.price)); $('[name=sn]', r).value = l.note || ''; });
     else { addRow(); if (preset && preset.i) String(preset.i).split(',').forEach((x, k) => { const [id, q] = x.split(':'), pr = Core.byId(S.products, +id); if (!pr) return; if (k) addRow(); const rows = $$('.it-row'), r = rows[rows.length - 1]; fillRowProduct(r, pr); if (+q > 0) $('[name=qty]', r).value = fa(+q); }); }
-    calcInvoice(); const f = $('#nf'); f.addEventListener('input', calcInvoice); f.addEventListener('change', calcInvoice); f.onsubmit = submitInvoice;
+    calcInvoice(); const f = $('#nf'); f.addEventListener('input', calcInvoice); f.addEventListener('change', calcInvoice); f.onsubmit = async e => {
+      e.preventDefault();
+      const submit = $('#nf-save', f);
+      if (submit.disabled) return;
+      submit.disabled = true;
+      try { await submitInvoice(e); } finally { submit.disabled = false; }
+    };
     if($('#mix-invoice-open')){$('#mix-invoice-open').onclick=mixedInvoiceOpen;$('#mix-invoice-clear').onclick=()=>{delete f.dataset.mixed;f.paid.value='';mixedInvoiceRefresh(f);calcInvoice();Drafts.touch(f);};mixedInvoiceRefresh(f);}
     const dk = invoiceDraftKey(type,ed);
     Drafts.bind(f,dk,{
@@ -391,17 +413,22 @@ function pageNewInvoice(type, preset) {
 }
 function addRow() {
   const rows = $('#rows'), d = document.createElement('div'); d.className = 'it-row'; d.dataset.pid = '';
-  d.innerHTML = '<button type="button" class="inp pick" data-act="pickProd">انتخاب کالا…</button><small class="hint stk"></small><div class="g3"><label><span>تعداد</span><input class="inp ltr" name="qty" inputmode="decimal" value="' + fa(1) + '"></label><label><span>قیمت واحد</span><input class="inp ltr" name="price" data-money inputmode="numeric" placeholder="۰"></label><label><span>جمع</span><b class="lt">۰</b></label></div><button type="button" class="btn ghost sm snpick" data-act="pickSerial" hidden></button><label class="fld sn"><span>توضیحات / سریال (اختیاری)</span><input class="inp" name="sn" dir="auto" placeholder="مثلاً سریال دستگاه" autocomplete="off"></label><small class="rw"></small><button type="button" class="rm" data-act="rmRow" aria-label="حذف قلم">✕</button>';
+  d.innerHTML = '<button type="button" class="inp pick" data-act="pickProd">انتخاب کالا…</button><small class="hint stk"></small><div class="g3"><label><span>تعداد</span><input class="inp ltr" name="qty" inputmode="decimal" value="' + fa(1) + '"></label><label><span>قیمت واحد</span><input class="inp ltr" name="price" data-money inputmode="numeric" placeholder="۰"></label><label><span>جمع</span><b class="lt">۰</b></label></div><button type="button" class="btn ghost sm snpick" data-act="pickSerial" hidden></button><details class="invoice-line-note"><summary>توضیحات یا سریال قلم</summary><label class="fld sn"><span>توضیحات / سریال</span><input class="inp" name="sn" dir="auto" placeholder="مثلاً سریال دستگاه" autocomplete="off"></label></details><small class="rw"></small><button type="button" class="rm" data-act="rmRow" aria-label="حذف قلم">✕</button>';
   rows.appendChild(d); enhanceMoney(d);
 }
 function readInvoice() {
-  const f = $('#nf'); const items = []; let bad = null;
+  const f = $('#nf'); const items = []; let bad = null, badField;
   $$('.it-row', f).forEach((r, idx) => {
     const pid = +r.dataset.pid, qty = Core.parseQty($('[name=qty]', r).value), ps = $('[name=price]', r).value.trim(), price = ps === '' ? NaN : Core.parseMoney(ps);
-    if (!pid) bad = bad || ('قلم ' + fa(idx + 1) + ': کالا را انتخاب کنید.'); else if (isNaN(qty)) bad = bad || ('قلم ' + fa(idx + 1) + ': تعداد نامعتبر است.'); else if (isNaN(price)) bad = bad || ('قلم ' + fa(idx + 1) + ': قیمت را وارد کنید.');
+    if (!bad) {
+      const prefix = 'قلم ' + fa(idx + 1) + ': ';
+      if (!pid) { bad = prefix + 'کالا را انتخاب کنید.'; badField = $('.pick', r); }
+      else if (isNaN(qty)) { bad = prefix + 'تعداد نامعتبر است.'; badField = $('[name=qty]', r); }
+      else if (isNaN(price)) { bad = prefix + 'قیمت را وارد کنید.'; badField = $('[name=price]', r); }
+    }
     items.push({ productId: pid, qty, price, note: $('[name=sn]', r).value.trim() });
   });
-  return { items, bad, discount: readMoney(f, 'discount'), paid: readMoney(f, 'paid') };
+  return { items, bad, badField, discount: readMoney(f, 'discount'), paid: readMoney(f, 'paid') };
 }
 function calcInvoice() {
   const f = $('#nf'); if (!f) return; const rd = readInvoice(); let sub = 0;
@@ -409,7 +436,10 @@ function calcInvoice() {
   const disc = isNaN(rd.discount) ? 0 : Math.min(rd.discount, sub), vat = f.vat && f.vat.checked ? Math.round((sub - disc) * (+f.vr.value || 0) / 100) : 0, tot = sub - disc + vat, paid = isNaN(rd.paid) ? 0 : rd.paid;
   $('#s-sub').textContent = fmt(sub); $('#s-vat').textContent = fmt(vat); $('#s-vatbox').hidden = !vat; $('#s-tot').textContent = fmt(tot) + ' ' + UNIT(); $('#s-rem').textContent = fmt(tot - paid);
   f.dataset.total = tot; ui2UpdateTotal(f);
-  rowChecks(rd, sub, disc); const stockView = Core.invoiceStockView(S,+f.dataset.edit||0,f.wh ? +f.wh.value : null); $$('.it-row', f).forEach((row,i)=>{invoiceRowStock(row,stockView);syncSerialBtn(row);ui2SyncRow(row,rd.items[i]);}); $$('input[data-money]', f).forEach(mwUpdate); const tw = $('#s-totw'); if (tw) tw.textContent = tot > 0 ? Core.moneyWords(tot) : '';
+  $('#invoice-meta-value', f).textContent = f.date.value + ' · شماره ' + fa(f.no.value);
+  const paymentText = isNaN(rd.paid) ? 'مبلغ نامعتبر' : !paid ? 'بدون تسویه' : paid === tot ? 'تسویه کامل' : 'مانده ' + fmt(tot - paid) + ' ' + UNIT();
+  $('#invoice-pay-value', f).textContent = paymentText;
+  rowChecks(rd, sub, disc); const stockView = Core.invoiceStockView(S,+f.dataset.edit||0,f.wh ? +f.wh.value : null); $$('.it-row', f).forEach((row,i)=>{invoiceRowStock(row,stockView);syncSerialBtn(row);ui2LineNote(row,rd.items[i]);ui2SyncRow(row,rd.items[i]);}); $$('input[data-money]', f).forEach(mwUpdate); const tw = $('#s-totw'); if (tw) tw.textContent = tot > 0 ? Core.moneyWords(tot) : '';
 }
 const minMargin = () => (S.settings.minMargin == null ? 5 : +S.settings.minMargin || 0);
 // per-row hints: thin or negative margin on sales, invalid IMEI, serial already sold / already in stock
@@ -435,11 +465,29 @@ function rowChecks(rd, sub, disc) {
 }
 async function submitInvoice(e) {
   e.preventDefault(); const f = $('#nf'); if (f.dataset.stockConfirm) return; const rd = readInvoice(); const date = readDate(f, 'date'), editId = +f.dataset.edit || 0;
-  if (!f.pid.value) return toast('شخص را انتخاب کنید.', true); if (!date) return toast('تاریخ نامعتبر است.', true); if (rd.bad) return toast(rd.bad, true);
-  if (isNaN(rd.discount)) return toast('تخفیف نامعتبر است.', true); if (isNaN(rd.paid)) return toast('مبلغ پرداخت/دریافت نامعتبر است.', true);
+  const showError = (field, message) => {
+    const details = field.closest('details');
+    if (details) details.open = true;
+    field.focus();
+    field.scrollIntoView({block:'nearest'});
+    return toast(message, true);
+  };
+  if (!f.pid.value) return showError($('#nf-p', f), 'شخص را انتخاب کنید.');
+  if (!date) return showError(f.date, 'تاریخ نامعتبر است.');
+  if (rd.bad) return showError(rd.badField, rd.bad);
+  if (isNaN(rd.discount)) return showError(f.discount, 'تخفیف نامعتبر است.');
+  if (isNaN(rd.paid)) return showError(f.paid, 'مبلغ پرداخت/دریافت نامعتبر است.');
   if (!editId && !gate()) return;
   const type = f.type.value;
-  const sreq = Core.serialProblems(S, rd.items); if (sreq.length) return toast(sreq[0] + ' برای هر دستگاه سریال یا IMEI را در «توضیحات / سریال» بنویسید.', true);
+  const sreq = Core.serialProblems(S, rd.items);
+  if (sreq.length) {
+    const rowIndex = rd.items.findIndex(item => Core.serialProblems(S, [item]).length);
+    const row = $$('.it-row', f)[rowIndex];
+    const message = sreq[0] + ' سریال یا IMEI هر دستگاه را وارد کنید.';
+    if (!row) return toast(message, true);
+    row.classList.remove('ui2-folded');
+    return showError($('[name=sn]', row), message);
+  }
   if (!editId) { const dup = Core.findDuplicateInvoice(S, { type: f.type.value, personId: +f.pid.value, date, items: rd.items }); if (dup && !(await confirmBox('فاکتوری با همین شخص، همین اقلام و همین تاریخ قبلاً ثبت شده است (فاکتور ' + Core.TYPE_FA[dup.type] + ' شماره ' + fa(dup.no) + ').\nممکن است دو بار ثبت شود. باز هم ثبت شود؟', 'بله، دوباره ثبت کن', true))) return; }
   const sw = JSON.parse(f.dataset.serialWarn || '[]'); if (sw.length && !(await confirmBox('هشدار سریال:\n' + sw.join('\n') + '\nبا این حال ثبت شود؟', 'بله، ثبت کن', true))) return;
   // selling below cost: ask first
@@ -733,7 +781,7 @@ function menu019Group(title, icon, content, key, sub, open) {
 }
 function pageMore(onlyEntries) {
   const entries = [];
-  const row = (ic, t, act, sub) => { const html = '<button class="row" ' + (act[0] === '#' ? 'data-act="go" data-h="' + act + '"' : 'data-act="' + act + '"') + '><span><b>' + ico(ic) + ' ' + t + '</b>' + (sub ? '<small>' + sub + '</small>' : '') + '</span><em>‹</em></button>'; const dataset = act[0] === '#' ? {act:'go',h:act} : {act}; if (!actAllowed({dataset}) || !featAllowed({dataset}) || (act[0] === '#' && !routeAllowed(act.split('/')[1]))) return ''; entries.push({t,sub,html}); return html; };
+  const row = (ic, t, act, sub) => { const html = '<button class="row more-item" type="button" ' + (act[0] === '#' ? 'data-act="go" data-h="' + act + '"' : 'data-act="' + act + '"') + '><i class="more-item-icon">' + ico(ic) + '</i><span><b>' + t + '</b>' + (sub ? '<small>' + sub + '</small>' : '') + '</span><em aria-hidden="true">‹</em></button>'; const dataset = act[0] === '#' ? {act:'go',h:act} : {act}; if (!actAllowed({dataset}) || !featAllowed({dataset}) || (act[0] === '#' && !routeAllowed(act.split('/')[1]))) return ''; entries.push({t,sub,html}); return html; };
   const open = S.cheques.filter(c => !c.done).length, cost = can('cost') && can('reports');
   const sec = (title, ic, items) => { items = items.filter(Boolean); return items.length ? menu019Group(title, ic, items.join(''), '', fa(items.length) + ' گزینه') : ''; };
   let h = '<div class="menu019"><div class="card flush menu019-quick">' + row('settings', 'تنظیمات و مدیریت', '#/settings') + (can('backup') ? row('save', 'پشتیبان‌گیری و بازیابی', '#/settings/backup') : '') + row('book', 'راهنما و واژه‌نامه حسابداری', 'helpAll') + row('archive','بایگانی اشخاص','#/archive',fa(S.people.filter(p=>p.archived).length)+' شخص بایگانی‌شده') + '</div><div class="ch gs-h">دسته‌بندی امکانات</div>'; h += sec('اسناد و عملیات روزانه', 'receipt', [
@@ -760,11 +808,11 @@ function pageMore(onlyEntries) {
     row('up', 'تحلیل انبار', '#/stock', 'کمبود، راکد و پیشنهاد سفارش')]);
   h += menu019Group('پشتیبانی و خروج', 'phone', row('phone','پشتیبانی فیکس کوییک','#/support','ارتباط، گزارش مشکل و پیشنهاد') + row('refresh','به‌روزرسانی برنامه','#/updates','بررسی نسخه جدید') + ((isNative() || DESK) ? row('exit', 'خروج از برنامه', 'exitApp') : ''), '', 'واتساپ، تماس و وب‌سایت') + '</div><p class="hint center">حسابداری فیکس کوییک · نسخه ' + fa(APP_VER) + (curName() ? ' · کاربر: ' + esc(curName()) + (isAdmin() ? ' (مدیر)' : '') : '') + '</p>';
   if(onlyEntries===true)return entries;
-  const search = sbox('more-q','moreQ','جستجوی امکانات و منوها…',UI.moreQ);
+  const search = sbox('more-q','moreQ','جستجو در امکانات برنامه…',UI.moreQ);
   const q = UI.moreQ.trim();
   if(q){
     const hits = entries.filter(e=>matchQ(e.t+' '+(e.sub||''),q));
-    return {title:'بیشتر',html:search+(hits.length?'<div class="card flush">'+hits.map(e=>e.html).join('')+'</div>':empty(ico('search'),'هیچ امکانی پیدا نشد.'))};
+    return {title:'بیشتر',html:search+(hits.length?'<div class="card flush more-results">'+hits.map(e=>e.html).join('')+'</div>':empty(ico('search'),'هیچ امکانی پیدا نشد.'))};
   }
   return {title:'بیشتر',html:search+h};
 }
@@ -1035,7 +1083,12 @@ function render(opt) {
   let res; try { res = routeAllowed(page) ? fn(arg) : { title: 'دسترسی محدود', html: empty(ico('lock'), 'برای دیدن این بخش اجازه ندارید. از مدیر برنامه بخواهید.', backTo('#/home')), back: '#/home' }; } catch (e) { console.error(e); diagLog('render', e.message, e.stack, hash); res = { title: 'خطا', html: '<div class="card"><b class="debit">خطای برنامه</b><p class="hint">' + esc(e.message) + '</p><p class="hint">لطفاً گزارش خطا را بفرستید تا برطرف شود. اطلاعات شما سالم است.</p><button class="btn green" data-act="reportWa">ارسال گزارش در واتساپ</button><button class="btn blue" data-act="go" data-h="#/home">بازگشت به خانه</button></div>' }; }
   const main = $('#main'), keep = main.scrollTop, same = lastRoute === hash; if (!(opt && opt.keepId && softSwap(main, res.html, opt.keepId))) main.innerHTML = res.html; main.scrollTop = same ? keep : 0; lastRoute = hash; lastFull = location.hash || '#/home';
   $('#title').textContent = res.title; const bk = $('#back'); bk.hidden = !res.back; bk.dataset.h = res.back || '';
-  $$('.nav [data-nav]').forEach(b => b.classList.toggle('on', b.dataset.nav === (navMap[page] || 'home')));
+  $$('.nav [data-nav]').forEach(b => {
+    const active = b.dataset.nav === (navMap[page] || 'home');
+    b.classList.toggle('on', active);
+    if (active) b.setAttribute('aria-current', 'location');
+    else b.removeAttribute('aria-current');
+  });
   const fab = $('#fab'); fab.hidden = !res.fab; if (res.fab) { fab.dataset.act = res.fab[0]; if (res.fab[1] === '+') fab.innerHTML = ico('plus'); else fab.textContent = res.fab[1]; fab.dataset.t = (res.fabData && res.fabData.t) || ''; }
   enhanceMoney(main);
   if (res.fab && !actAllowed(fab)) fab.hidden = true;

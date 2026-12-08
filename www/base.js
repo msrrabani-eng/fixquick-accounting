@@ -183,7 +183,8 @@ function enhanceMoney(root) {
     const w = document.createElement('span'); w.className = 'mwrap'; i.parentNode.insertBefore(w, i); w.appendChild(i);
     const b = document.createElement('button'); b.type = 'button'; b.className = 'z3'; b.tabIndex = -1; b.textContent = '000'; b.setAttribute('aria-label', 'افزودن سه صفر'); w.appendChild(b);
     const m = document.createElement('small'); m.className = 'mw'; i._mw = m;
-    const row = i.closest('.it-row'); if (row && $('.fld.sn', row)) row.insertBefore(m, $('.fld.sn', row)); else w.after(m);
+    const note = i.closest('.it-row')?.querySelector(':scope > .invoice-line-note, :scope > .fld.sn');
+    if (note) note.before(m); else w.after(m);
     mwUpdate(i);
   });
 }

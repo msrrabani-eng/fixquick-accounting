@@ -12,7 +12,7 @@ const today='2026-11-14';st.tx.push({id:934,type:'receipt',personId:a.id,date:to
 const before=JSON.stringify(st);assert.ok(G.preflight(st,'tx',{type:'receipt',personId:a.id,date:today,amount:100000,acct:1},{today}).some(x=>x.code==='duplicate-tx'));
 assert.equal(JSON.stringify(st),before);
 const read=f=>fs.readFileSync(path.join(__dirname,'../www',f),'utf8');const pages=read('pages.js'),ui=read('ui2.js'),css=read('ui2.css'),html=read('index.html'),sw=read('sw.js');
-for(const s of ['Drafts.bind(f,dk','f.onsubmit = submitInvoice','smartGuardConfirm(\'invoice\'','id="nf-save"','id="ui2-total"','ui2UpdateTotal(f)','ui2SyncRow(row,rd.items[i])'])assert.ok(pages.includes(s),s);
+for(const s of ['Drafts.bind(f,dk','await submitInvoice(e)','smartGuardConfirm(\'invoice\'','id="nf-save"','id="ui2-total"','ui2UpdateTotal(f)','ui2SyncRow(row,rd.items[i])'])assert.ok(pages.includes(s),s);
 assert.ok(css.includes('position:sticky;bottom:0'));assert.ok(ui.includes('if(!isAdmin())return'));assert.ok(ui.includes('Core.serialProblems(S,[item])'));
 assert.ok(html.includes('ui2.css')&&html.includes('ui2.js')&&sw.includes('ui2.css')&&sw.includes('ui2.js'));
 const appVersion = read('diag.js').match(/APP_VER = '(\d+)\.(\d+)'/);

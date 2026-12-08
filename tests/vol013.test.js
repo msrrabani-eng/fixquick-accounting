@@ -92,7 +92,6 @@ assert.equal(Drafts.get('tx:receipt:new').fields.amount[0].value,'100');
 
 // The primary invoice screen has a visible cancel at top and near submit.
 const pages=fs.readFileSync(require.resolve('../www/pages.js'),'utf8');
-assert.ok(pages.includes('data-act="invCancel">لغو فاکتور'));
 assert.ok(pages.includes('data-act="invCancel">خروج'));
 assert.ok(pages.includes('Drafts.requestExit(f,()=>goHash(destination)'));
 assert.ok(!pages.includes("Drafts.clear(f); Drafts.discard(key); render();")); // old bug: staying on abandoned invoice
