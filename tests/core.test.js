@@ -136,6 +136,58 @@ t('backup roundtrip & corrupt files', () => {
   const o = JSON.parse(C.exportJSON(s)); o.data.tx[0].personId = 9999; assert.ok(!C.parseBackup(JSON.stringify(o)).ok);
   const o2 = JSON.parse(C.exportJSON(s)); o2.data.seq = 1; assert.ok(C.parseBackup(JSON.stringify(o2)).ok); // seq repaired
 });
+t('sale returns use only the selected customer’s remaining sales', () => {
+  const {s, a, b, p} = world();
+  const other = C.addProduct(s, {name:'کیف'}).product;
+  const line = (product, qty, price = 100, note = '') => ({productId:product.id, qty, price, note});
+  const add = (type, person, date, items) => C.addInvoice(s, {type, personId:person.id, date, items});
+  const dated = n => '2026-10-0' + n;
+  assert.ok(add('purchase', b, dated(1), [line(p, 8), line(other, 3)]).ok);
+  assert.ok(add('sale', a, dated(2), [line(p, 3, 250)]).ok);
+  assert.ok(add('sale', b, dated(2), [line(other, 1, 200)]).ok);
+  const first = add('sale_return', a, dated(4), [line(p, 1, 250)]).invoice;
+  assert.ok(first);
+  const choices = C.saleReturnOptions(s, a.id, dated(3), 0);
+  assert.deepEqual([...choices.keys()], [p.id]);
+  assert.equal(choices.get(p.id).qty, 2);
+  assert.equal(choices.get(p.id).sale.price, 250);
+  const before = JSON.stringify(s);
+  for (const result of [
+    add('sale_return', a, dated(4), [line(other, 1)]),
+    add('sale_return', b, dated(4), [line(p, 1)]),
+    add('sale_return', a, dated(1), [line(p, 1)]),
+    add('sale_return', a, dated(3), [line(p, 2), line(p, 1)])
+  ]) assert.equal(result.ok, false);
+  assert.equal(JSON.stringify(s), before);
+  assert.equal(C.saleReturnOptions(s, a.id, dated(4), first.id).get(p.id).qty, 3);
+  assert.equal(C.editInvoice(s, first.id, {...first, personId:b.id}).ok, false);
+  assert.ok(C.editInvoice(s, first.id, {...first, items:[line(p, 3, 250)]}).ok);
+  assert.equal(C.saleReturnOptions(s, a.id, dated(4), 0).size, 0);
+  assert.equal(C.audit(s).length, 0);
+});
+
+t('sale return serials belong to the same customer and product', () => {
+  const {s, a, b} = world();
+  const phone = C.addProduct(s, {name:'آیفون تست',serialReq:true}).product;
+  s.settings.serialCoreStrict = true;
+  const one = '490154203237518', two = '356789012345670';
+  const add = (type, person, day, note, qty = 1) => C.addInvoice(s, {
+    type, personId:person.id, date:'2026-10-0'+day,
+    items:[{productId:phone.id, qty, price:1000, note}]
+  });
+  assert.ok(add('purchase', b, 1, one + ' ' + two, 2).ok);
+  assert.ok(add('sale', a, 2, one).ok);
+  assert.ok(add('sale', b, 2, two).ok);
+  assert.deepEqual(C.saleReturnSerials(s, a.id, '2026-10-03', 0, phone.id).map(x => x.serial), [one]);
+  assert.equal(add('sale_return', a, 3, two).ok, false);
+  const returned = add('sale_return', a, 3, one).invoice;
+  assert.ok(returned);
+  assert.equal(C.saleReturnSerials(s, a.id, '2026-10-03', 0, phone.id).length, 0);
+  assert.ok(add('sale', b, 4, one).ok);
+  assert.ok(C.editInvoice(s, returned.id, returned).ok);
+  assert.deepEqual(C.saleReturnSerials(s, b.id, '2026-10-05', 0, phone.id).map(x => x.serial).sort(), [one,two].sort());
+});
+
 t('csv & statement text', () => { assert.strictEqual(C.csv([['a,b', 'c"d'], [1, null]]), '"a,b","c""d"\r\n1,'); const { s, a } = world(); C.addTx(s, { personId: a.id, kind: 'debit', amount: 5, date: D, desc: 'x' }); assert.ok(/مانده نهایی: ۵/.test(C.statementText(s, a.id))); });
 
 // randomized invariants: any sequence of ops keeps audit clean and ledger == sum of invoices/payments

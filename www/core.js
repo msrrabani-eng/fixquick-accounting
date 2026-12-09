@@ -1562,6 +1562,76 @@
   }
 
 
+  // At the proposed return date, and after each later invoice, keep enough sold units
+  // for returns already on the books. An edited return does not consume its own units.
+  Core.saleReturnOptions = memo((st, personId, date, editId) => {
+    const options = new Map();
+    if (!personId || !Core.validIso(date)) return options;
+    const candidate = {date, id: editId || st.seq};
+    const history = st.invoices.filter(i => i.id !== editId && i.personId === personId &&
+      (i.type === 'sale' || i.type === 'sale_return')).sort(invOrder);
+    for (const invoice of history) {
+      const earlier = invOrder(invoice, candidate) < 0;
+      const sold = invoice.type === 'sale';
+      for (const item of invoice.items) {
+        let entry = options.get(item.productId);
+        if (!entry) {
+          entry = {qty: 0, balance: 0, sale: null};
+          options.set(item.productId, entry);
+        }
+        entry.balance = r3(entry.balance + (sold ? item.qty : -item.qty));
+        entry.qty = earlier ? entry.balance : Math.min(entry.qty, entry.balance);
+        if (earlier && sold) entry.sale = {price: item.price, date: invoice.date, no: invoice.no};
+      }
+    }
+    for (const [id, entry] of options) {
+      if (!entry.sale || entry.qty <= 0) options.delete(id);
+    }
+    return options;
+  });
+  const returnableSerials = memo((st, personId, date, editId) => {
+    const matches = new Map();
+    if (!personId || !Core.validIso(date)) return matches;
+    const candidate = {date, id: editId || st.seq};
+    for (const [serial, events] of serialIndex(st)) {
+      let prior, next;
+      for (const event of events) {
+        if (event.invoiceId === editId) continue;
+        if (invOrder({date: event.date, id: event.invoiceId}, candidate) < 0) prior = event;
+        else { next = event; break; }
+      }
+      if (prior?.type === 'sale' && prior.personId === personId && next?.type !== 'sale_return') {
+        matches.set(serial, prior);
+      }
+    }
+    return matches;
+  });
+  Core.saleReturnSerials = (st, personId, date, editId, productId) =>
+    [...returnableSerials(st, personId, date, editId).values()].filter(event => event.productId === productId);
+  Core.saleReturnError = function (st, {personId, date, items}, editId) {
+    const options = Core.saleReturnOptions(st, personId, date, editId);
+    const quantities = new Map(), serials = new Set();
+    for (const line of items) {
+      const option = options.get(line.productId);
+      const name = byId(st.products, line.productId)?.name || 'کالا';
+      if (!option) return '«' + name + '» برای این مشتری در تاریخ انتخاب‌شده قابل برگشت نیست.';
+      const qty = r3((quantities.get(line.productId) || 0) + line.qty);
+      if (!(line.qty > 0) || qty > option.qty) {
+        return 'حداکثر تعداد قابل برگشت «' + name + '» برای این مشتری: ' + Core.fmtQty(option.qty) + '.';
+      }
+      quantities.set(line.productId, qty);
+      if (!Core.serialRequired(st, byId(st.products, line.productId))) continue;
+      for (const serial of Core.extractSerials(line.note)) {
+        const sale = returnableSerials(st, personId, date, editId).get(serial);
+        if (sale?.productId !== line.productId || serials.has(serial)) {
+          return 'سریال ' + serial + ' برای برگشت این کالا از این مشتری قابل انتخاب نیست.';
+        }
+        serials.add(serial);
+      }
+    }
+    return null;
+  };
+
   Core.nextInvoiceNo = function (st, type) { let m = 0; st.invoices.forEach(i => { if (type && i.type !== type) return; const n = parseInt(Core.toEn(i.no), 10); if (n > m) m = n; }); return String(m + 1); };
 
   Core.addInvoice = function (st, d) {
@@ -1578,6 +1648,10 @@
     }
     const serialProblems = st.settings && st.settings.serialCoreStrict ? Core.serialProblems(st, items) : [];
     if (serialProblems.length) return err(serialProblems[0]);
+    if (d.type === 'sale_return') {
+      const issue = Core.saleReturnError(st, {...d, items}, 0);
+      if (issue) return err(issue);
+    }
     const discount = d.discount || 0;
     if (!Number.isInteger(discount) || discount < 0) return err('تخفیف نامعتبر است.');
     const no = String(d.no || '').trim() || Core.nextInvoiceNo(st, d.type);
@@ -1615,6 +1689,10 @@
     }
     const serialProblems = st.settings && st.settings.serialCoreStrict ? Core.serialProblems(st, items) : [];
     if (serialProblems.length) return err(serialProblems[0]);
+    if (old.type === 'sale_return') {
+      const issue = Core.saleReturnError(st, {...d, items}, id);
+      if (issue) return err(issue);
+    }
     const discount = d.discount || 0; if (!Number.isInteger(discount) || discount < 0) return err('تخفیف نامعتبر است.');
     const vr = Number(d.vatRate) || 0; if (!(vr >= 0 && vr <= 100)) return err('درصد ارزش افزوده نامعتبر است.');
     const no = String(d.no || '').trim() || old.no;
