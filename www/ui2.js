@@ -29,8 +29,8 @@ function ui2LineNote(row, item) {
   const required = !!product && Core.serialRequired(S, product);
   if (details.dataset.product !== String(item.productId)) {
     details.dataset.product = item.productId;
-    details.open = required || !!item.note;
-    details.querySelector('summary').textContent = required ? 'سریال یا IMEI دستگاه' : 'توضیحات یا سریال قلم';
+    details.open = !!row.querySelector('[name=sn]').value.trim();
+    details.querySelector('summary').textContent = required ? 'توضیحات قلم' : 'توضیحات یا سریال قلم';
   }
 }
 

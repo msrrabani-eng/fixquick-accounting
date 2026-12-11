@@ -430,12 +430,13 @@ function pageNewInvoice(type, preset) {
     if($('#mix-invoice-open')){$('#mix-invoice-open').onclick=mixedInvoiceOpen;$('#mix-invoice-clear').onclick=()=>{delete f.dataset.mixed;f.paid.value='';mixedInvoiceRefresh(f);calcInvoice();Drafts.touch(f);};mixedInvoiceRefresh(f);}
     const dk = invoiceDraftKey(type,ed);
     Drafts.bind(f,dk,{
-      getExtra: () => ({rows: $$('.it-row',f).map(r=>({pid:r.dataset.pid || '',qty:$('[name=qty]',r).value,price:$('[name=price]',r).value,note:$('[name=sn]',r).value})),mixed:mixedRowsOf(f)}),
+      getExtra: () => ({rows: $$('.it-row',f).map(r=>({pid:r.dataset.pid || '',qty:$('[name=qty]',r).value,price:$('[name=price]',r).value,note:$('[name=sn]',r).value,serials:invoiceSerialFields(r).map(input=>input.value)})),mixed:mixedRowsOf(f)}),
       beforeRestore: ex => {if(Array.isArray(ex.mixed)&&!ed&&can('money'))f.dataset.mixed=JSON.stringify(ex.mixed); if (!Array.isArray(ex.rows)) return;
         const rows=$('#rows'); rows.innerHTML='';
         ex.rows.slice(0,200).forEach(v=>{ addRow(); const row=$$('.it-row',f).slice(-1)[0]; const pr=Core.byId(S.products,+v.pid);
           if(pr){ row.dataset.pid=pr.id; $('.pick',row).textContent=pr.name; }
           $('[name=qty]',row).value=String(v.qty ?? '1'); $('[name=price]',row).value=String(v.price ?? ''); $('[name=sn]',row).value=String(v.note ?? '');
+          if (Array.isArray(v.serials)) row._serialDraft = v.serials.slice(0, MAX_INVOICE_SERIAL_SLOTS);
         }); if (!$$('.it-row',f).length) addRow();
       },
       afterRestore: () => {
@@ -448,22 +449,89 @@ function pageNewInvoice(type, preset) {
     });
   } };
 }
+// Invoice storage keeps the existing line note format. The form edits serials individually.
+const MAX_INVOICE_LINE_NOTE = 500;
+const MAX_INVOICE_SERIAL_SLOTS = Math.floor((MAX_INVOICE_LINE_NOTE + 1) / 7);
+function invoiceSerialFields(row) { return $$('[data-invoice-serial]', row); }
+function syncInvoiceSerialFields(row) {
+  const product = Core.byId(S.products, +row.dataset.pid);
+  const required = Core.serialRequired(S, product);
+  const qty = Core.parseQty($('[name=qty]', row).value);
+  const count = required && Number.isInteger(qty) ? Math.min(qty, MAX_INVOICE_SERIAL_SLOTS) : 0;
+  const panel = $('.invoice-serials', row), fields = invoiceSerialFields(row);
+  const note = $('[name=sn]', row);
+  if (required && !fields.length && !row._serialDraft && !panel.dataset.initialized) {
+    panel.dataset.initialized = '1';
+    const imported = Core.extractSerials(note.value);
+    row._serialDraft = imported;
+    if (imported.length) {
+      note.value = note.value.replace(/[A-Za-z0-9۰-۹٠-٩]+/g, token =>
+        imported.includes(Core.toEn(token).toUpperCase()) ? '' : token).replace(/ {2,}/g, ' ').trim();
+    }
+  }
+  const slots = $('.invoice-serial-slots', row);
+  const canPick = ['sale', 'sale_return', 'purchase_return'].includes($('#nf').type.value);
+  const remembered = row._serialDraft || [];
+  for (let i = fields.length; i < Math.max(count, remembered.length); i++) {
+    const slot = document.createElement('div');
+    slot.className = 'invoice-serial-slot';
+    slot.innerHTML = '<label class="fld"><span>IMEI / سریال ' + fa(i + 1) + '</span><input class="inp ltr" data-invoice-serial inputmode="text" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>' +
+      (canPick ? '<button type="button" class="btn ghost sm" data-act="pickSerial" data-slot="' + i + '">انتخاب</button>' : '');
+    slots.append(slot);
+    const input = $('[data-invoice-serial]', slot);
+    input.value = remembered[i] || '';
+    fields.push(input);
+  }
+  panel.hidden = !required || !count;
+  fields.forEach((field, i) => { field.closest('.invoice-serial-slot').hidden = i >= count; });
+  row._serialDraft = null;
+  const entered = fields.slice(0, count).filter(field => field.value.trim()).length;
+  $('.invoice-serial-progress', row).textContent = fa(entered) + ' از ' + fa(count) + ' دستگاه';
+  return fields.slice(0, count);
+}
+function invoiceRowNote(row, fields = invoiceSerialFields(row).filter(field => !field.closest('.invoice-serial-slot').hidden)) {
+  return [...fields.map(field => Core.toEn(field.value.trim()).toUpperCase()), $('[name=sn]', row).value.trim()]
+    .filter(Boolean).join(' ');
+}
 function addRow() {
   const rows = $('#rows'), d = document.createElement('div'); d.className = 'it-row'; d.dataset.pid = '';
-  d.innerHTML = '<button type="button" class="inp pick" data-act="pickProd">' + ($('#nf').type.value === 'sale_return' ? 'انتخاب کالای فروخته‌شده…' : 'انتخاب کالا…') + '</button><small class="hint stk"></small><div class="g3"><label><span>تعداد</span><input class="inp ltr" name="qty" inputmode="decimal" value="' + fa(1) + '"></label><label><span>قیمت واحد</span><input class="inp ltr" name="price" data-money inputmode="numeric" placeholder="۰"></label><label><span>جمع</span><b class="lt">۰</b></label></div><button type="button" class="btn ghost sm snpick" data-act="pickSerial" hidden></button><details class="invoice-line-note"><summary>توضیحات یا سریال قلم</summary><label class="fld sn"><span>توضیحات / سریال</span><input class="inp" name="sn" dir="auto" placeholder="مثلاً سریال دستگاه" autocomplete="off"></label></details><small class="rw"></small><button type="button" class="rm" data-act="rmRow" aria-label="حذف قلم">✕</button>';
+  d.innerHTML = '<button type="button" class="inp pick" data-act="pickProd">' + ($('#nf').type.value === 'sale_return' ? 'انتخاب کالای فروخته‌شده…' : 'انتخاب کالا…') + '</button><small class="hint stk"></small><div class="g3"><label><span>تعداد</span><input class="inp ltr" name="qty" inputmode="decimal" value="' + fa(1) + '"></label><label><span>قیمت واحد</span><input class="inp ltr" name="price" data-money inputmode="numeric" placeholder="۰"></label><label><span>جمع</span><b class="lt">۰</b></label></div><button type="button" class="btn ghost sm snpick" data-act="pickSerial" hidden></button><section class="invoice-serials" hidden><div class="invoice-serial-progress hint"></div><div class="invoice-serial-slots"></div></section><details class="invoice-line-note"><summary>توضیحات یا سریال قلم</summary><label class="fld sn"><span>توضیحات / سریال</span><input class="inp" name="sn" dir="auto" placeholder="مثلاً سریال دستگاه" autocomplete="off"></label></details><small class="rw"></small><button type="button" class="rm" data-act="rmRow" aria-label="حذف قلم">✕</button>';
   rows.appendChild(d); enhanceMoney(d);
 }
 function readInvoice() {
   const f = $('#nf'); const items = []; let bad = null, badField;
   $$('.it-row', f).forEach((r, idx) => {
+    const serialFields = syncInvoiceSerialFields(r);
     const pid = +r.dataset.pid, qty = Core.parseQty($('[name=qty]', r).value), ps = $('[name=price]', r).value.trim(), price = ps === '' ? NaN : Core.parseMoney(ps);
     if (!bad) {
       const prefix = 'قلم ' + fa(idx + 1) + ': ';
       if (!pid) { bad = prefix + 'کالا را انتخاب کنید.'; badField = $('.pick', r); }
       else if (isNaN(qty)) { bad = prefix + 'تعداد نامعتبر است.'; badField = $('[name=qty]', r); }
       else if (isNaN(price)) { bad = prefix + 'قیمت را وارد کنید.'; badField = $('[name=price]', r); }
+      else if (Core.serialRequired(S, Core.byId(S.products, pid)) && !Number.isInteger(qty)) {
+        bad = prefix + 'تعداد کالای سریال‌دار باید عدد صحیح باشد.'; badField = $('[name=qty]', r);
+      } else if (serialFields.length && qty > MAX_INVOICE_SERIAL_SLOTS) {
+        bad = prefix + 'این تعداد سریال در یک قلم جا نمی‌شود. آن را در چند قلم وارد کنید.'; badField = $('[name=qty]', r);
+      } else if (serialFields.length) {
+        const used = new Set();
+        for (const [index, field] of serialFields.entries()) {
+          const value = Core.toEn(field.value.trim()).toUpperCase();
+          if (!value || Core.extractSerials(value)[0] !== value || used.has(value)) {
+            bad = prefix + 'IMEI / سریال ' + fa(index + 1) + (!value ? ' را وارد کنید.' :
+              used.has(value) ? ' تکراری است.' : ' نامعتبر است.');
+            badField = field;
+            break;
+          }
+          used.add(value);
+        }
+      }
     }
-    items.push({ productId: pid, qty, price, note: $('[name=sn]', r).value.trim() });
+    const note = invoiceRowNote(r, serialFields);
+    if (!bad && serialFields.length && note.length > MAX_INVOICE_LINE_NOTE) {
+      bad = 'سریال‌ها و توضیحات این قلم طولانی است. دستگاه‌ها را در چند قلم وارد کنید.';
+      badField = serialFields.at(-1);
+    }
+    items.push({ productId: pid, qty, price, note });
   });
   return { items, bad, badField, discount: readMoney(f, 'discount'), paid: readMoney(f, 'paid') };
 }
@@ -497,7 +565,7 @@ function rowChecks(rd, sub, disc) {
       if (cost > 0) { const m = Math.round((unit - cost) / unit * 100); if (unit < cost - 0.5) w.push(['bad', 'زیر قیمت خرید' + (can('cost') ? ' (زیان هر عدد ' + fmt(Math.round(cost - unit)) + ')' : '')]); else if (m < minMargin()) w.push(['mid', 'سود کم' + (can('cost') ? ': ' + fa(m) + '٪ (' + fmt(Math.round(unit - cost)) + ' هر عدد)' : '')]); else if (can('cost')) w.push(['ok', 'سود: ' + fa(m) + '٪ (' + fmt(Math.round(unit - cost)) + ' هر عدد)']); }
     }
     if (it.productId && it.price > 0) { const usual = Core.typicalPrice(S, type, it.productId); if (Core.priceOdd(it.price, usual)) w.push(['mid', 'احتمال خطا در قیمت: معمولاً حدود ' + fmt(usual) + ' ' + UNIT()]); }
-    if (it.productId && !isNaN(it.qty)) { const sp = Core.serialProblems(S, [it]); if (sp.length) w.push(['bad', sp[0] + ' برای هر دستگاه یک سریال بنویسید (با فاصله جدا کنید).']); }
+    if (it.productId && !isNaN(it.qty)) { const sp = Core.serialProblems(S, [it]); if (sp.length) w.push(['bad', sp[0] + ' سریال هر دستگاه را در جای جداگانه وارد کنید.']); }
     Core.extractSerials(it.note).forEach(sn => {
       if (/^\d{15}$/.test(sn) && !Core.luhnOk(sn)) { w.push(['bad', 'IMEI ' + sn + ' معتبر نیست؛ احتمالاً یک رقم اشتباه است.']); out.push('IMEI ' + sn + ' معتبر نیست.'); }
       const sw = type === 'sale_return' ? null : Core.serialWarning(S, sn, type, editId); if (sw) { w.push(['bad', sw]); out.push(sw); }
@@ -531,7 +599,7 @@ async function submitInvoice(e) {
     const message = sreq[0] + ' سریال یا IMEI هر دستگاه را وارد کنید.';
     if (!row) return toast(message, true);
     row.classList.remove('ui2-folded');
-    return showError($('[name=sn]', row), message);
+    return showError(invoiceSerialFields(row).find(input => !input.closest('.invoice-serial-slot').hidden) || $('[name=sn]', row), message);
   }
   if (type === 'sale_return') {
     const issue = Core.saleReturnError(S, {personId: +f.pid.value, date, items: rd.items}, editId);
@@ -983,6 +1051,17 @@ function setPin() {
 }
 
 /* ─────────── actions ─────────── */
+function recentSaleProducts(stock, limit = 8) {
+  const recent = new Set();
+  const purchases = S.invoices.filter(invoice => invoice.type === 'purchase').sort((a, b) => b.id - a.id);
+  for (const invoice of purchases) {
+    for (const item of invoice.items) {
+      if (stock(item.productId).current > 0) recent.add(item.productId);
+      if (recent.size === limit) return [...recent];
+    }
+  }
+  return [...recent];
+}
 const actions = {
   riskOpen: d=>{if(isAdmin()||can('reports'))openRiskSource(d);},
   rasOpen:()=>goHash('#/ras'), updatesOpen:()=>goHash('#/updates'),
@@ -1033,12 +1112,12 @@ const actions = {
   pickInvPerson: () => pickList('انتخاب شخص', personItems(), setInvoicePerson,
     $('#nf').type.value === 'sale_return' ? {} : {addNew: 'شخص جدید', onAdd: personFormInline}),
   clrInvPerson: () => setInvoicePerson(null),
-  pickSerial: (d, el) => serialPicker(el.closest('.it-row')),
+  pickSerial: (d, el) => serialPicker(el.closest('.it-row'), d.slot == null ? null : +d.slot),
   pickProd: (d, el) => {
     const f = $('#nf'), type = f.type.value, row = el.closest('.it-row'), fill = p => fillRowProduct(row, p);
     if (type === 'sale_return') return pickReturnProduct(f, row);
     const top = Core.frequentProducts(S, type, +f.pid.value || 0, 12), view=Core.invoiceStockView(S,+f.dataset.edit||0,f.wh ? +f.wh.value : null);
-    pickList('انتخاب کالا', Core.productStats(S).map(x => ({ value: x.product.id, label: x.product.name, sub: [x.product.sku, can('cost') && x.avg ? 'میانگین خرید ' + fmt(x.avg) : '', view(x.product.id).prior ? 'موجودی فعلی '+Core.fmtQty(view(x.product.id).current)+' + تعداد قبلی فاکتور' : ''].filter(Boolean).join(' · '), cat: Core.catOf(x.product), right: Core.fmtQty(view(x.product.id).available) + ' ' + x.product.unit, cls: view(x.product.id).available <= 0 ? 'debit' : '' })).sort((a, b) => faCmp(a.label, b.label)), v => fill(Core.byId(S.products, +v)), { addNew: can('warehouse') ? 'کالای جدید' : '', cats: true, top, topLabel: (type === 'sale' || type === 'sale_return') ? 'پرخریدهای این مشتری' : 'پرتکرار از این فروشنده', onAdd: () => productForm(null, { inInvoice: true, onSaved: fill }) });
+    pickList('انتخاب کالا', Core.productStats(S).map(x => ({ value: x.product.id, label: x.product.name, sub: [x.product.sku, can('cost') && x.avg ? 'میانگین خرید ' + fmt(x.avg) : '', view(x.product.id).prior ? 'موجودی فعلی '+Core.fmtQty(view(x.product.id).current)+' + تعداد قبلی فاکتور' : ''].filter(Boolean).join(' · '), cat: Core.catOf(x.product), right: Core.fmtQty(view(x.product.id).available) + ' ' + x.product.unit, cls: view(x.product.id).available <= 0 ? 'debit' : '' })).sort((a, b) => faCmp(a.label, b.label)), v => fill(Core.byId(S.products, +v)), { addNew: can('warehouse') ? 'کالای جدید' : '', cats: true, top, recent: type === 'sale' ? recentSaleProducts(view) : [], topLabel: (type === 'sale' || type === 'sale_return') ? 'پرخریدهای این مشتری' : 'پرتکرار از این فروشنده', onAdd: () => productForm(null, { inInvoice: true, onSaved: fill }) });
   },
   plGo: d => { UI.rep = d.k; goHash('#/reports/sum'); },
   more: d => { UI[d.k] = (UI[d.k] || 0) + ({ limInv: 100, limProd: 100, limLedger: 200 }[d.k] || 150); render(); },
@@ -1369,6 +1448,11 @@ function fillRowProduct(row, p) {
   const option = isReturn ? invoiceReturnOptions(f).get(p.id) : null;
   if (isReturn && !option) return toast('این کالا در فهرست اقلام قابل برگشت این مشتری نیست.', true);
   const changed = +row.dataset.pid !== p.id;
+  if (changed) {
+    $('.invoice-serial-slots', row).replaceChildren();
+    delete $('.invoice-serials', row).dataset.initialized;
+    row._serialDraft = null;
+  }
   row.dataset.pid = p.id; $('.pick', row).textContent = p.name; const pr = $('[name=price]', row);
   const last = option ? option.sale : Core.lastPrice(S, type, pid, p.id) ||
     (type === 'purchase_return' ? Core.lastPrice(S, 'purchase', pid, p.id) : null);
@@ -1384,15 +1468,16 @@ function fillRowProduct(row, p) {
   const view = isReturn ? null : Core.invoiceStockView(S,+f.dataset.edit||0,f.wh ? +f.wh.value : null);
   invoiceRowStock(row,view);
   if ((type === 'sale' || type === 'purchase_return') && view(p.id).available <= 0) toast('«' + p.name + '» در انبار انتخاب‌شده موجودی قابل استفاده ندارد.', true);
-  const n = syncSerialBtn(row);
   calcInvoice(); Drafts.touch(f);
-  if (n && !$('[name=sn]', row).value.trim() && Core.serialRequired(S, p)) setTimeout(() => serialPicker(row), 120); // phones: choose the device right away
+  if (isReturn && !$('.snpick', row).hidden && !Core.extractSerials(invoiceRowNote(row)).length && Core.serialRequired(S, p)) {
+    setTimeout(() => { if (row.isConnected) serialPicker(row); }, 120);
+  }
 }
 // «انتخاب از موجودی»: the serials of this product that are in stock, for sales and returns to the supplier
 function serialStockFor(row) {
   const f = $('#nf'), type = f.type.value, pid = +row.dataset.pid; if (!pid || !['sale', 'purchase_return', 'sale_return'].includes(type)) return [];
   const editId = +f.dataset.edit || 0, used = new Set();
-  $$('.it-row', f).forEach(r => { if (r !== row) Core.extractSerials($('[name=sn]', r).value).forEach(x => used.add(x)); });
+  $$('.it-row', f).forEach(r => { if (r !== row) Core.extractSerials(invoiceRowNote(r)).forEach(x => used.add(x)); });
   const list = type === 'sale_return'
     ? Core.saleReturnSerials(S, +f.pid.value, readDate(f, 'date'), editId, pid)
     : Core.serialsInStock(S, pid, editId, f.wh ? +f.wh.value : null);
@@ -1400,29 +1485,46 @@ function serialStockFor(row) {
 }
 function syncSerialBtn(row) {
   const b = $('.snpick', row); if (!b) return 0; const list = serialStockFor(row);
-  b.hidden = !list.length; const have = new Set(list.map(x => x.serial)), k = Core.extractSerials($('[name=sn]', row).value).filter(x => have.has(x)).length;
+  $$('.invoice-serial-slot [data-slot]', row).forEach(button => { button.disabled = !list.length; });
+  b.hidden = !list.length; const have = new Set(list.map(x => x.serial)), k = Core.extractSerials(invoiceRowNote(row)).filter(x => have.has(x)).length;
   b.innerHTML = ico('tag') + (k ? fa(k) + ' سریال انتخاب شده از ' + fa(list.length) + ' · تغییر' : ($('#nf').type.value === 'sale_return' ? 'انتخاب سریال فروخته‌شده (' : 'انتخاب سریال از موجودی (') + fa(list.length) + ')'); return list.length;
 }
-function serialPicker(row) {
+function serialPicker(row, index = null) {
   const isReturn = $('#nf').type.value === 'sale_return';
-  const list = serialStockFor(row);
+  const fields = syncInvoiceSerialFields(row);
+  const target = fields[index];
+  const taken = new Set(fields.filter(field => field !== target).map(field => Core.toEn(field.value.trim()).toUpperCase()));
+  const list = serialStockFor(row).filter(event => !target || !taken.has(event.serial));
   if (!list.length) return toast(isReturn ? 'سریال قابل برگشتی برای این مشتری یافت نشد.' : 'سریالی از این کالا در انبار ثبت نشده است.', true);
-  const p = Core.byId(S.products, +row.dataset.pid), cur = new Set(Core.extractSerials($('[name=sn]', row).value));
-  const sh = sheet('انتخاب سریال / IMEI', '<p class="hint"><b>' + esc(p ? p.name : '') + '</b> · ' + fa(list.length) + (isReturn ? ' دستگاه قابل برگشت از این مشتری.' : ' دستگاه در انبار.') + ' سریال‌ها را انتخاب کنید تا تعداد خودکار تنظیم شود.</p>' + (list.length > 6 ? '<input class="inp" id="snq" inputmode="numeric" placeholder="جستجو با چند رقم اول یا آخر…" autocomplete="off">' : '') +
-    '<div class="snlist">' + list.map(x => '<label class="chk rs sni" data-s="' + esc(x.serial) + '"><input type="checkbox" value="' + esc(x.serial) + '"' + (cur.has(x.serial) ? ' checked' : '') + '><span><b class="ltr snum">' + esc(x.serial) + '</b><small>' + (isReturn ? 'فروش به ' : x.type === 'sale_return' ? 'مرجوعی از ' : 'خرید از ') + esc(personName(x.personId)) + ' · ' + fmtDate(x.date) + ' · فاکتور ' + fa(x.no) + (can('cost') && x.price ? ' · ' + fmt(x.price) : '') + (x.luhn === false ? ' · <span class="debit">IMEI نامعتبر</span>' : '') + '</small></span></label>').join('') + '</div>' +
+  const p = Core.byId(S.products, +row.dataset.pid), cur = new Set(Core.extractSerials(target ? target.value : invoiceRowNote(row)));
+  const sh = sheet('انتخاب سریال / IMEI', '<p class="hint"><b>' + esc(p ? p.name : '') + '</b> · ' + fa(list.length) + (isReturn ? ' دستگاه قابل برگشت از این مشتری.' : ' دستگاه در انبار.') + (target ? ' یک سریال برای دستگاه ' + fa(index + 1) + ' انتخاب کنید.' :
+      fields.length ? ' حداکثر ' + fa(fields.length) + ' سریال مطابق تعداد این قلم انتخاب کنید.' :
+      ' سریال‌ها را انتخاب کنید تا تعداد تنظیم شود.') + '</p>' + (list.length > 6 ? '<input class="inp" id="snq" inputmode="numeric" placeholder="جستجو با چند رقم اول یا آخر…" autocomplete="off">' : '') +
+    '<div class="snlist">' + list.map(x => '<label class="chk rs sni" data-s="' + esc(x.serial) + '"><input type="' + (target ? 'radio" name="invoice-serial-choice' : 'checkbox') + '" value="' + esc(x.serial) + '"' + (cur.has(x.serial) ? ' checked' : '') + '><span><b class="ltr snum">' + esc(x.serial) + '</b><small>' + (isReturn ? 'فروش به ' : x.type === 'sale_return' ? 'مرجوعی از ' : 'خرید از ') + esc(personName(x.personId)) + ' · ' + fmtDate(x.date) + ' · فاکتور ' + fa(x.no) + (can('cost') && x.price ? ' · ' + fmt(x.price) : '') + (x.luhn === false ? ' · <span class="debit">IMEI نامعتبر</span>' : '') + '</small></span></label>').join('') + '</div>' +
     '<div class="row2"><button type="button" class="btn blue" data-ok>تأیید</button><button type="button" class="btn ghost" data-close>انصراف</button></div>', { tall: list.length > 5 });
   const q = sh.q('#snq'); if (q) q.addEventListener('input', () => { const v = Core.toEn(q.value).replace(/\D/g, ''); sh.qa('.sni').forEach(el => { el.hidden = !!v && !el.dataset.s.includes(v); }); });
   sh.q('[data-ok]').onclick = () => {
-    const pick = sh.qa('.sni input:checked').map(i => i.value); sh.close();
-    const sn = $('[name=sn]', row), other = sn.value.replace(/[A-Za-z0-9۰-۹]{6,20}/g, t => (Core.extractSerials(t).length ? '' : t)).replace(/\s+/g, ' ').trim(); // keep any words that are not serials
-    sn.value = (pick.join(' ') + (other ? ' ' + other : '')).trim();
-    if (pick.length) $('[name=qty]', row).value = fa(pick.length);
+    const pick = sh.qa('.sni input:checked').map(i => i.value);
+    if (fields.length && !target && pick.length > fields.length) {
+      return toast('تعداد سریال‌های انتخاب‌شده از تعداد این قلم بیشتر است.', true);
+    }
+    sh.close();
+    if (target) {
+      if (pick.length) target.value = pick[0];
+    } else if (fields.length) {
+      fields.forEach((input, i) => { input.value = pick[i] || ''; });
+    } else {
+      const sn = $('[name=sn]', row);
+      const other = sn.value.replace(/[A-Za-z0-9۰-۹]{6,20}/g, t => Core.extractSerials(t).length ? '' : t).replace(/\s+/g, ' ').trim();
+      sn.value = (pick.join(' ') + ' ' + other).trim();
+      if (pick.length) $('[name=qty]', row).value = fa(pick.length);
+    }
     calcInvoice(); syncSerialBtn(row); Drafts.touch($('#nf'));
   };
 }
 function putProductInRow(p) {
   const rows = $$('.it-row');
-  const same = rows.find(r => +r.dataset.pid === p.id && !$('[name=sn]', r).value.trim());
+  const same = rows.find(r => +r.dataset.pid === p.id && !invoiceRowNote(r));
   if (same) { const q = $('[name=qty]', same); q.value = fa(Core.toEn(q.value) * 1 + 1 || 1); calcInvoice(); Drafts.touch($('#nf')); return; }
   let row = rows.find(r => !r.dataset.pid); if (!row) { addRow(); const all = $$('.it-row'); row = all[all.length - 1]; }
   fillRowProduct(row, p);

@@ -131,20 +131,41 @@ function pickList(title, items, onPick, o) {
   // optional category chips (items carry .cat); the last chosen category is remembered
   let cat = '', cats = [];
   if (o.cats) { const m = new Map(); items.forEach(i => m.set(i.cat, (m.get(i.cat) || 0) + 1)); cats = [...m.entries()].sort((a, b) => Core.catRank(a[0]) - Core.catRank(b[0]) || faCmp(a[0], b[0])); cat = UI.pickCat && m.has(UI.pickCat) ? UI.pickCat : ''; }
-  const TOP = '__top', top = (o.top || []).map(String); if (top.length) { cats.unshift([TOP, top.length]); cat = TOP; }
-  const chipRow = () => cats.length > 1 || top.length ? '<div class="chips cats" id="pk-c">' + [['', items.length]].concat(cats).map(c => '<button type="button" class="chip' + (c[0] === cat ? ' on' : '') + (c[0] === TOP ? ' top' : '') + '" data-c="' + esc(c[0]) + '">' + esc(c[0] === TOP ? '★ ' + (o.topLabel || 'پرتکرارها') : c[0] || 'همه') + ' <i>' + Core.toFa(c[1]) + '</i></button>').join('') + '</div>' : '';
+  const groups = new Map(), recent = (o.recent || []).map(String), top = (o.top || []).map(String);
+  if (recent.length) groups.set('__recent', {title:'آخرین خریدها', ids:recent});
+  if (top.length) groups.set('__top', {title:'★ ' + (o.topLabel || 'پرتکرارها'), ids:top});
+  if (groups.size) {
+    cats = [...Array.from(groups, ([key, group]) => [key, group.ids.length]), ...cats];
+    cat = groups.keys().next().value;
+  }
+  const chipRow = () => cats.length > 1 || groups.size ? '<div class="chips cats" id="pk-c">' +
+    [['', items.length]].concat(cats).map(([key,count]) => '<button type="button" class="chip' +
+      (key === cat ? ' on' : '') + (groups.has(key) ? ' top' : '') + '" data-c="' + esc(key) + '">' +
+      esc(groups.get(key)?.title || key || 'همه') + ' <i>' + Core.toFa(count) + '</i></button>').join('') + '</div>' : '';
+  const recentOrder = new Map(recent.map((id, index) => [id, index]));
   const sh = sheet(title, '<input class="inp" id="pk-s" data-search-field placeholder="جستجو…" autocomplete="off">' + (o.addNew ? '<button class="btn ghost" id="pk-new" type="button">+ ' + esc(o.addNew) + '</button>' : '') + '<div id="pk-cw">' + chipRow() + '</div><div class="list" id="pk-l"></div>', { tall: true });
   const draw = () => {
     const q = sh.q('#pk-s').value.trim();
-    let all = items.filter(i => (!cat || (q && cat === TOP) || (cat === TOP ? top.includes(String(i.value)) : i.cat === cat)) && (!q || (i.personRecord ? Core.entityGuard.personScore(i.personRecord,q)>0 : matchQ(i.label + ' ' + (i.sub || '') + ' ' + (i.cat || ''), q))));
-    if (cat === TOP) all.sort((a, b) => top.indexOf(String(a.value)) - top.indexOf(String(b.value)));
-    else if (q) { const sc = new Map(all.map(i => [i, i.personRecord ? Core.entityGuard.personScore(i.personRecord,q) : Core.matchScore(i.label + ' ' + (i.sub || '') + ' ' + (i.cat || ''), q)])); all.sort((a, b) => sc.get(b) - sc.get(a)); }
+    const group = groups.get(cat);
+    const searchable = item => [item.label, item.sub, item.cat].filter(Boolean).join(' ');
+    const all = items.filter(item => {
+      const inCategory = !cat || (group ? q || group.ids.includes(String(item.value)) : item.cat === cat);
+      return inCategory && (!q || (item.personRecord ?
+        Core.entityGuard.personScore(item.personRecord, q) > 0 : matchQ(searchable(item), q)));
+    });
+    if (q) {
+      const scores = new Map(all.map(item => [item, item.personRecord ?
+        Core.entityGuard.personScore(item.personRecord, q) : Core.matchScore(searchable(item), q)]));
+      const rank = item => recentOrder.get(String(item.value)) ?? recentOrder.size;
+      all.sort((a, b) => scores.get(b) - scores.get(a) || rank(a) - rank(b));
+    } else if (group) {
+      all.sort((a, b) => group.ids.indexOf(String(a.value)) - group.ids.indexOf(String(b.value)));
+    }
     const f = all.slice(0, 80);
-    let last = null;
-    sh.q('#pk-l').innerHTML = (all.length > f.length ? '<p class="hint center">' + Core.toFa(all.length) + ' مورد؛ برای پیدا کردن سریع‌تر، جستجو کنید یا دسته را انتخاب کنید.</p>' : '') + (f.length ? f.map(i => '<button type="button" class="item" data-v="' + esc(i.value) + '"><span>' + esc(i.label) + (i.sub || (o.cats && !cat && i.cat) ? '<small>' + esc([o.cats && !cat ? i.cat : '', i.sub].filter(Boolean).join(' · ')) + '</small>' : '') + '</span>' + (i.right ? '<em class="' + (i.cls || '') + '">' + esc(i.right) + '</em>' : '') + '</button>').join('') : '<div class="empty">موردی پیدا نشد</div>');
+    sh.q('#pk-l').innerHTML = (all.length > f.length ? '<p class="hint center">' + Core.toFa(all.length) + ' مورد؛ برای پیدا کردن سریع‌تر، جستجو کنید یا دسته را انتخاب کنید.</p>' : '') + (f.length ? f.map(i => '<button type="button" class="item" data-v="' + esc(i.value) + '"><span>' + esc(i.label) + (i.sub || recentOrder.has(String(i.value)) || (o.cats && !cat && i.cat) ? '<small>' + esc([recentOrder.has(String(i.value)) ? 'خرید اخیر' : '', o.cats && !cat ? i.cat : '', i.sub].filter(Boolean).join(' · ')) + '</small>' : '') + '</span>' + (i.right ? '<em class="' + (i.cls || '') + '">' + esc(i.right) + '</em>' : '') + '</button>').join('') : '<div class="empty">موردی پیدا نشد</div>');
   };
   draw(); let dt; sh.q('#pk-s').addEventListener('input', () => { clearTimeout(dt); const input=sh.q('#pk-s'); dt = setTimeout(() => afterSearchTap(input,draw), 150); });
-  sh.q('#pk-cw').addEventListener('click', e => { const b = e.target.closest('[data-c]'); if (!b) return; cat = b.dataset.c; if (cat !== TOP) UI.pickCat = cat; sh.q('#pk-cw').innerHTML = chipRow(); draw(); });
+  sh.q('#pk-cw').addEventListener('click', e => { const b = e.target.closest('[data-c]'); if (!b) return; cat = b.dataset.c; if (!groups.has(cat)) UI.pickCat = cat; sh.q('#pk-cw').innerHTML = chipRow(); draw(); });
   sh.q('#pk-l').addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (!b) return; sh.close(); onPick(b.dataset.v); });
   if (o.addNew) sh.q('#pk-new').onclick = () => { sh.close(); o.onAdd(); };
   if (items.length > 12 && !cats.length) autoFocus(() => sh.q('#pk-s')); // avoid popping the keyboard for short lists (and when categories are offered)

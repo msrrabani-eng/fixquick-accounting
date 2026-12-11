@@ -386,3 +386,15 @@ body.fq-form-focus #main{padding-bottom:12px!important;min-height:0}
   background: var(--fq-gold);
   color: var(--fq-gold-ink);
 }
+
+.invoice-serials { margin-block: 4px; min-width: 0; }
+.invoice-serial-progress { margin: 0 0 4px; }
+.invoice-serial-slot {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 5px;
+  margin-bottom: 5px;
+}
+.invoice-serial-slot[hidden], .ui2-folded .invoice-serials { display: none; }
+.invoice-serial-slot .inp, .invoice-serial-slot .btn { margin: 0; min-height: 44px; }
