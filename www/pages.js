@@ -365,6 +365,12 @@ function invoiceText(i) {
 function invoiceDraftKey(type,ed) { return ed ? 'invoice:edit:' + ed.id : 'invoice:' + type; }
 
 /* new invoice page */
+function stockViewForInvoice(f) {
+  const outgoing = ['sale','purchase_return'].includes(f.type.value);
+  const date = outgoing && readDate(f, 'date');
+  const view = Core.invoiceStockView(S, +f.dataset.edit || 0, f.wh ? +f.wh.value : null, date);
+  return outgoing && !date ? id => ({...view(id), available:0}) : view;
+}
 function invoiceReturnOptions(f) {
   return Core.saleReturnOptions(S, +f.pid.value, readDate(f, 'date'), +f.dataset.edit || 0);
 }
@@ -552,7 +558,7 @@ function calcInvoice() {
       invoiceReturnOptions(f).size ? 'کالاهای قابل برگشت از فاکتورهای فروش همین مشتری انتخاب می‌شوند.' :
       'این مشتری تا تاریخ انتخاب‌شده کالای قابل برگشت ندارد.';
   }
-  rowChecks(rd, sub, disc); const stockView = isReturn ? null : Core.invoiceStockView(S,+f.dataset.edit||0,f.wh ? +f.wh.value : null); $$('.it-row', f).forEach((row,i)=>{invoiceRowStock(row,stockView);syncSerialBtn(row);ui2LineNote(row,rd.items[i]);ui2SyncRow(row,rd.items[i]);}); $$('input[data-money]', f).forEach(mwUpdate); const tw = $('#s-totw'); if (tw) tw.textContent = tot > 0 ? Core.moneyWords(tot) : '';
+  rowChecks(rd, sub, disc); const stockView = isReturn ? null : stockViewForInvoice(f); $$('.it-row', f).forEach((row,i)=>{invoiceRowStock(row,stockView);syncSerialBtn(row,stockView);ui2LineNote(row,rd.items[i]);ui2SyncRow(row,rd.items[i]);}); $$('input[data-money]', f).forEach(mwUpdate); const tw = $('#s-totw'); if (tw) tw.textContent = tot > 0 ? Core.moneyWords(tot) : '';
 }
 const minMargin = () => (S.settings.minMargin == null ? 5 : +S.settings.minMargin || 0);
 // per-row hints: thin or negative margin on sales, invalid IMEI, serial already sold / already in stock
@@ -617,7 +623,7 @@ async function submitInvoice(e) {
   if (f.wh) { d.wh = +f.wh.value; UI.lastWh = d.wh; }
   if (!(await smartGuardConfirm('invoice', d, editId))) return;
   const rows=mixedRowsOf(f);let r;
-  if(rows.length){if(editId||!can('money'))return toast('مجوز تسویه ترکیبی معتبر نیست.',true);if(f.dataset.mixSaving)return;f.dataset.mixSaving='1';try{if(!(await mixedCashCheck(type==='sale'?'receipt':'payment',rows,date)))return;if(!can('money')||!f.isConnected)return;const old=S,work=JSON.parse(JSON.stringify(old));r=Core.addInvoiceCombined(work,d,rows);if(!r.ok)return toast(r.error,true);work.settings.vatOn=f.vat.checked;if(!(await mixedPersist(work,old)))return;bumpUsage();Drafts.clear(f);toast('فاکتور و سند ترکیبی ثبت شدند.');goHash('#/inv/'+r.invoice.id);return;}finally{delete f.dataset.mixSaving;}}
+  if(rows.length){if(editId||!can('money'))return toast('مجوز تسویه ترکیبی معتبر نیست.',true);if(f.dataset.mixSaving)return;f.dataset.mixSaving='1';try{if(!(await mixedCashCheck(type==='sale'?'receipt':'payment',rows,date)))return;if(!can('money')||!f.isConnected)return;const old=S,work=JSON.parse(JSON.stringify(old));r=Core.addInvoiceCombined(work,d,rows);if(!r.ok)return r.stockIssue ? alertBox('بررسی موجودی فاکتور',esc(r.error)) : toast(r.error,true);work.settings.vatOn=f.vat.checked;if(!(await mixedPersist(work,old)))return;bumpUsage();Drafts.clear(f);toast('فاکتور و سند ترکیبی ثبت شدند.');goHash('#/inv/'+r.invoice.id);return;}finally{delete f.dataset.mixSaving;}}
   r = editId ? Core.editInvoice(S, editId, d) : Core.addInvoice(S, d);
   if (!r.ok && r.stockIssue) {
     if (!r.canReorder) { alertBox('بررسی موجودی فاکتور',esc(r.error)); return; }
@@ -1056,7 +1062,7 @@ function recentSaleProducts(stock, limit = 8) {
   const purchases = S.invoices.filter(invoice => invoice.type === 'purchase').sort((a, b) => b.id - a.id);
   for (const invoice of purchases) {
     for (const item of invoice.items) {
-      if (stock(item.productId).current > 0) recent.add(item.productId);
+      if (stock(item.productId).available > 0) recent.add(item.productId);
       if (recent.size === limit) return [...recent];
     }
   }
@@ -1116,8 +1122,8 @@ const actions = {
   pickProd: (d, el) => {
     const f = $('#nf'), type = f.type.value, row = el.closest('.it-row'), fill = p => fillRowProduct(row, p);
     if (type === 'sale_return') return pickReturnProduct(f, row);
-    const top = Core.frequentProducts(S, type, +f.pid.value || 0, 12), view=Core.invoiceStockView(S,+f.dataset.edit||0,f.wh ? +f.wh.value : null);
-    pickList('انتخاب کالا', Core.productStats(S).map(x => ({ value: x.product.id, label: x.product.name, sub: [x.product.sku, can('cost') && x.avg ? 'میانگین خرید ' + fmt(x.avg) : '', view(x.product.id).prior ? 'موجودی فعلی '+Core.fmtQty(view(x.product.id).current)+' + تعداد قبلی فاکتور' : ''].filter(Boolean).join(' · '), cat: Core.catOf(x.product), right: Core.fmtQty(view(x.product.id).available) + ' ' + x.product.unit, cls: view(x.product.id).available <= 0 ? 'debit' : '' })).sort((a, b) => faCmp(a.label, b.label)), v => fill(Core.byId(S.products, +v)), { addNew: can('warehouse') ? 'کالای جدید' : '', cats: true, top, recent: type === 'sale' ? recentSaleProducts(view) : [], topLabel: (type === 'sale' || type === 'sale_return') ? 'پرخریدهای این مشتری' : 'پرتکرار از این فروشنده', onAdd: () => productForm(null, { inInvoice: true, onSaved: fill }) });
+    const top = Core.frequentProducts(S, type, +f.pid.value || 0, 12), view=stockViewForInvoice(f);
+    pickList('انتخاب کالا', Core.productStats(S).map(x => ({ value: x.product.id, label: x.product.name, sub: [x.product.sku, can('cost') && x.avg ? 'میانگین خرید ' + fmt(x.avg) : '', view(x.product.id).prior ? 'موجودی فعلی '+Core.fmtQty(view(x.product.id).current)+' + تعداد قبلی فاکتور' : ''].filter(Boolean).join(' · '), cat: Core.catOf(x.product), right: (['sale','purchase_return'].includes(type) ? 'قابل ثبت: ' : '') + Core.fmtQty(view(x.product.id).available) + ' ' + x.product.unit, cls: view(x.product.id).available <= 0 ? 'debit' : '' })).sort((a, b) => faCmp(a.label, b.label)), v => fill(Core.byId(S.products, +v)), { addNew: can('warehouse') ? 'کالای جدید' : '', cats: true, top, recent: type === 'sale' ? recentSaleProducts(view) : [], topLabel: (type === 'sale' || type === 'sale_return') ? 'پرخریدهای این مشتری' : 'پرتکرار از این فروشنده', onAdd: () => productForm(null, { inInvoice: true, onSaved: fill }) });
   },
   plGo: d => { UI.rep = d.k; goHash('#/reports/sum'); },
   more: d => { UI[d.k] = (UI[d.k] || 0) + ({ limInv: 100, limProd: 100, limLedger: 200 }[d.k] || 150); render(); },
@@ -1438,7 +1444,10 @@ function invoiceRowStock(row,view) {
   }
   const saleSide=type==='sale', q=view(p.id), last=Core.lastPrice(S,type,+f.pid.value||0,p.id)||(type==='purchase_return'?Core.lastPrice(S,'purchase',+f.pid.value||0,p.id):null);
   const avgC=can('cost')?Math.round((Core.replay(S).stock[p.id]||{avg:0}).avg):0;
-  el.innerHTML=esc('موجودی فعلی: '+Core.fmtQty(q.current)+' '+p.unit)+(q.prior?' · '+esc('با احتساب اقلام قبلی: '+Core.fmtQty(q.available)):'')+(avgC?' · میانگین خرید: <b>'+fmt(avgC)+'</b>':'')+(last?' · <b class="lastp">آخرین قیمت '+(saleSide?'به':'از')+' همین شخص: '+fmt(last.price)+' ('+fmtDate(last.date)+')</b>':'');
+  const warehouse = f.wh && f.wh.selectedOptions[0]?.textContent;
+  const currentLabel = warehouse ? 'موجودی فعلی «'+warehouse+'»: ' : 'موجودی فعلی: ';
+  const perDate = q.atDate != null ? ' · قابل ثبت در تاریخ فاکتور: ' + Core.fmtQty(q.available) : '';
+  el.innerHTML=esc(currentLabel+Core.fmtQty(q.current)+' '+p.unit+perDate)+(q.prior?' · '+esc('با احتساب اقلام قبلی: '+Core.fmtQty(q.available)):'')+(avgC?' · میانگین خرید: <b>'+fmt(avgC)+'</b>':'')+(last?' · <b class="lastp">آخرین قیمت '+(saleSide?'به':'از')+' همین شخص: '+fmt(last.price)+' ('+fmtDate(last.date)+')</b>':'');
   el.classList.toggle('debit',q.available<=0);
 }
 // put a product into an invoice row: price = what this person paid last time (same kind of invoice), else the product's default price
@@ -1465,26 +1474,27 @@ function fillRowProduct(row, p) {
     const dp = last ? last.price : saleSide ? p.salePrice : p.buyPrice;
     if (dp) pr.value = Core.fmtInput(dp);
   }
-  const view = isReturn ? null : Core.invoiceStockView(S,+f.dataset.edit||0,f.wh ? +f.wh.value : null);
+  const view = isReturn ? null : stockViewForInvoice(f);
   invoiceRowStock(row,view);
-  if ((type === 'sale' || type === 'purchase_return') && view(p.id).available <= 0) toast('«' + p.name + '» در انبار انتخاب‌شده موجودی قابل استفاده ندارد.', true);
+  if ((type === 'sale' || type === 'purchase_return') && view(p.id).available <= 0) toast('«' + p.name + '» برای تاریخ فاکتور در انبار انتخاب‌شده قابل ثبت نیست.', true);
   calcInvoice(); Drafts.touch(f);
   if (isReturn && !$('.snpick', row).hidden && !Core.extractSerials(invoiceRowNote(row)).length && Core.serialRequired(S, p)) {
     setTimeout(() => { if (row.isConnected) serialPicker(row); }, 120);
   }
 }
 // «انتخاب از موجودی»: the serials of this product that are in stock, for sales and returns to the supplier
-function serialStockFor(row) {
+function serialStockFor(row, stock) {
   const f = $('#nf'), type = f.type.value, pid = +row.dataset.pid; if (!pid || !['sale', 'purchase_return', 'sale_return'].includes(type)) return [];
   const editId = +f.dataset.edit || 0, used = new Set();
   $$('.it-row', f).forEach(r => { if (r !== row) Core.extractSerials(invoiceRowNote(r)).forEach(x => used.add(x)); });
   const list = type === 'sale_return'
     ? Core.saleReturnSerials(S, +f.pid.value, readDate(f, 'date'), editId, pid)
-    : Core.serialsInStock(S, pid, editId, f.wh ? +f.wh.value : null);
+    : (stock || stockViewForInvoice(f))(pid).available > 0
+      ? Core.invoiceSerialsInStock(S, pid, editId, f.wh ? +f.wh.value : null, readDate(f, 'date')) : [];
   return list.filter(x => !used.has(x.serial));
 }
-function syncSerialBtn(row) {
-  const b = $('.snpick', row); if (!b) return 0; const list = serialStockFor(row);
+function syncSerialBtn(row, stock) {
+  const b = $('.snpick', row); if (!b) return 0; const list = serialStockFor(row, stock);
   $$('.invoice-serial-slot [data-slot]', row).forEach(button => { button.disabled = !list.length; });
   b.hidden = !list.length; const have = new Set(list.map(x => x.serial)), k = Core.extractSerials(invoiceRowNote(row)).filter(x => have.has(x)).length;
   b.innerHTML = ico('tag') + (k ? fa(k) + ' سریال انتخاب شده از ' + fa(list.length) + ' · تغییر' : ($('#nf').type.value === 'sale_return' ? 'انتخاب سریال فروخته‌شده (' : 'انتخاب سریال از موجودی (') + fa(list.length) + ')'); return list.length;

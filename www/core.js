@@ -1411,6 +1411,24 @@
     return { sub, discount, vatRate, vat, total: sub - discount + vat, lines };
   };
 
+  // All stock checks put opening balances first, then use the saved order within a day.
+  function stockEventOrder(a, b) {
+    const opening = e => e.adj?.opening ? 0 : 1;
+    return a.date < b.date ? -1 : a.date > b.date ? 1 : opening(a) - opening(b) || eventOrder(a) - eventOrder(b) || a.id - b.id;
+  }
+  function stockEvents(st, transfers = false) {
+    const events = st.invoices.map(inv => ({date:inv.date, id:inv.id, inv}));
+    st.adjusts.forEach(adj => events.push({date:adj.date, id:adj.id, adj}));
+    if (transfers) (st.whTx || []).forEach(wt => events.push({date:wt.date, id:wt.id, wt}));
+    return events.sort(stockEventOrder);
+  }
+  function invoiceStockEvent(st, editId, date) {
+    const old = byId(st.invoices, editId);
+    const id = old?.id || st.seq;
+    const inv = {id, date, stockOrder:old?.date === date ? old.stockOrder : undefined};
+    return {date, id, inv};
+  }
+
   // Chronological replay with moving weighted-average cost.
   let replayCache = null;
   Core.replay = function (st, hook) {
@@ -1431,11 +1449,7 @@
     const S = {}; const get = id => S[id] || (S[id] = { stock: 0, avg: 0 });
     const cogs = {}, adjEffect = {}, errors = [], snCost = new Map();
     const from = (st.settings && st.settings.serialCostFrom) || '', serialP = serialSet(st);
-    const ev = [];
-    st.invoices.forEach(inv => ev.push({ date: inv.date, id: inv.id, inv }));
-    st.adjusts.forEach(a => ev.push({ date: a.date, id: a.id, adj: a }));
-    const op = e => (e.adj && e.adj.opening ? 0 : 1); // opening stock first on its day
-    ev.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : op(a) - op(b) || eventOrder(a) - eventOrder(b) || a.id - b.id);
+    const ev = stockEvents(st);
     // numbered units of a serial product: s.units = Map(serial → unit cost, null before the cut-over date)
     const unitsOf = s => s.units || (s.units = new Map());
     const trim = s => { const u = unitsOf(s), max = Math.max(0, Math.floor(s.stock + 1e-9)); while (u.size > max) u.delete(u.keys().next().value); };
@@ -1530,16 +1544,102 @@
   }
   const stockErrText = (st, e) => { const p = byId(st.products, e.productId); return 'موجودی «' + (p ? p.name : '؟') + '» کافی نیست (موجودی: ' + Core.fmtQty(Math.max(e.have, 0)) + '، نیاز: ' + Core.fmtQty(e.need) + ').'; };
   Core.stockErrText = stockErrText;
+  // At the proposed invoice position an outgoing quantity must fit here and at
+  // every subsequent stock movement. The previous version of an edited invoice is excluded.
+  function datedInvoiceStock(st, editId, wh, date, transfers) {
+    const rows = new Map(), event = invoiceStockEvent(st, editId, date);
+    const add = (pid, delta, earlier) => {
+      let row = rows.get(pid);
+      if (!row) { row = {qty:0, atDate:0, available:0}; rows.set(pid, row); }
+      row.qty = r3(row.qty + delta);
+      if (earlier) row.atDate = row.available = row.qty;
+      else row.available = Math.min(row.qty, row.available);
+    };
+    for (const e of stockEvents(st, transfers)) {
+      if (e.inv && e.inv.id === editId) continue;
+      const earlier = stockEventOrder(e, event) < 0;
+      if (e.inv && (!transfers || whOf(st, e.inv) === wh)) {
+        const sign = ['purchase','sale_return'].includes(e.inv.type) ? 1 : -1;
+        e.inv.items.forEach(l => add(l.productId, sign * l.qty, earlier));
+      } else if (e.adj && (!transfers || whOf(st, e.adj) === wh)) {
+        add(e.adj.productId, e.adj.qty, earlier);
+      } else if (e.wt && (e.wt.from === wh || e.wt.to === wh)) {
+        e.wt.items.forEach(l => add(l.productId, e.wt.to === wh ? l.qty : -l.qty, earlier));
+      }
+    }
+    return rows;
+  }
+  const datedStock = memo((st, editId, wh, date) => {
+    const global = datedInvoiceStock(st, editId, null, date, false);
+    const local = Core.multiWh(st) ? datedInvoiceStock(st, editId, wh, date, true) : global;
+    return pid => {
+      const row = local.get(pid);
+      return {atDate:Math.max(0, row?.atDate || 0),
+        available:Math.max(0, Math.min(row?.available || 0, global.get(pid)?.available || 0))};
+    };
+  });
   // The invoice already owns its old outgoing quantity. Never reserve it twice in the editor.
-  Core.invoiceStockView = function(st, editId, warehouse) {
+  Core.invoiceStockView = function(st, editId, warehouse, date) {
     const old = byId(st.invoices, editId), wh = warehouse == null ? mainWh(st) : warehouse;
     const multi = Core.multiWh(st), quantities = multi ? (Core.whStock(st)[wh] || {}) : Core.replay(st).stock;
     const reserved = new Map();
     if (old && ['sale','purchase_return'].includes(old.type) && (!multi || whOf(st,old) === wh))
       old.items.forEach(l => reserved.set(l.productId, r3((reserved.get(l.productId) || 0) + l.qty)));
-    return pid => { const current = multi ? (quantities[pid] || 0) : ((quantities[pid] || {}).stock || 0), prior = reserved.get(pid) || 0;
-      return {current, prior, available:r3(current + prior)}; };
+    const dated = Core.validIso(date) ? datedStock(st, editId, wh, date, multi, st.whTx, st.whTx?.length) : null;
+    return pid => {
+      const current = multi ? (quantities[pid] || 0) : ((quantities[pid] || {}).stock || 0);
+      const prior = reserved.get(pid) || 0;
+      return {current, prior, ...(dated ? dated(pid) : {available:r3(current + prior)})};
+    };
   };
+  // Serial and warehouse must match at the invoice date. Later documents that
+  // already use a device must keep their allocation.
+  const invoiceSerialSource = memo((st, editId, date, transfers) => {
+    const cut = invoiceStockEvent(st, editId, date), usedLater = new Set(), before = [];
+    for (const e of stockEvents(st, transfers)) {
+      if (e.inv && e.inv.id === editId) continue;
+      if (stockEventOrder(e, cut) < 0) before.push(e);
+      else (e.inv?.items || e.wt?.items || []).forEach(l => Core.extractSerials(l.note).forEach(sn => usedLater.add(sn)));
+    }
+    const source = {...st, invoices:before.filter(e=>e.inv).map(e=>e.inv), whTx:before.filter(e=>e.wt).map(e=>e.wt)};
+    return {source, usedLater};
+  });
+  Core.invoiceSerialsInStock = (st, pid, editId, wh, date) => {
+    if (!Core.validIso(date)) return [];
+    const {source, usedLater} = invoiceSerialSource(st, editId, date, Core.multiWh(st), st.whTx, st.whTx?.length);
+    return Core.serialsInStock(source, pid, 0, wh).filter(event => !usedLater.has(event.serial));
+  };
+  function firstWorsenedShortage(errors, baseline) {
+    const key = e => [e.invoiceId, e.adjId, e.whTx, e.wh, e.productId].join('|');
+    const before = new Map();
+    for (const e of baseline) before.set(key(e), Math.min(before.get(key(e)) ?? 0, r3(e.have - e.need)));
+    return errors.find(e => r3(e.have - e.need) < (before.get(key(e)) ?? 0));
+  }
+  function newInvoiceStockFailure(st, candidate, error, warehouseError) {
+    const doc = error.invoiceId === candidate.id ? candidate :
+      error.invoiceId ? byId(st.invoices,error.invoiceId) :
+      error.adjId ? byId(st.adjusts,error.adjId) : byId(st.whTx || [],error.whTx);
+    const view = Core.invoiceStockView(st, 0, whOf(st,candidate), candidate.date)(error.productId);
+    const title = warehouseError ? whErrText(st,error) : stockErrText(st,error);
+    const source = doc && doc !== candidate && error.invoiceId ? '؛ فاکتور ' + Core.TYPE_FA[doc.type] + ' شماره ' + doc.no : '';
+    let message = title + (doc ? ' تاریخ کسری: ' + Core.fmtDate(doc.date) + source + '.' : '');
+    if (['sale','purchase_return'].includes(candidate.type)) {
+      const warehouse = Core.multiWh(st) && byId(st.warehouses, whOf(st,candidate));
+      message += ' موجودی فعلی ' + (warehouse ? '«' + warehouse.name + '»' : 'انبار') + ': ' + Core.fmtQty(view.current) +
+        '؛ قابل ثبت برای تاریخ ' + Core.fmtDate(candidate.date) + ': ' + Core.fmtQty(view.available) + '.';
+      const requested = candidate.items.filter(item => item.productId === error.productId)
+        .reduce((sum, item) => r3(sum + item.qty), 0);
+      if (requested) message += ' تعداد در این فاکتور: ' + Core.fmtQty(requested) + '.';
+      if (warehouse && !view.current) {
+        const quantities = Core.whStock(st);
+        const others = Core.whList(st).filter(w => w.id !== warehouse.id && !w.archived && (quantities[w.id]?.[error.productId] || 0) > 0);
+        if (others.length) message += ' موجودی فعلی در: ' + others.map(w =>
+          '«' + w.name + '» (' + Core.fmtQty(quantities[w.id][error.productId]) + ')').join('، ') + '.';
+      }
+      if (view.current > view.available) message += ' تاریخ فاکتور و ورود یا انتقال کالا را بررسی کنید.';
+    }
+    return {ok:false, error:message, stockIssue:true};
+  }
   function editStockFailure(st, old, candidate, e, warehouseError) {
     const doc = e.invoiceId === candidate.id ? candidate : e.invoiceId ? byId(st.invoices,e.invoiceId) : e.adjId ? byId(st.adjusts,e.adjId) : byId(st.whTx || [],e.whTx);
     const title = warehouseError ? whErrText(st,e) : stockErrText(st,e);
@@ -1657,17 +1757,25 @@
     const no = String(d.no || '').trim() || Core.nextInvoiceNo(st, d.type);
     if (st.invoices.some(i => i.no === no && i.type === d.type)) return err('شماره فاکتور تکراری است.');
     const vr = Number(d.vatRate) || 0; if (!(vr >= 0 && vr <= 100)) return err('درصد ارزش افزوده نامعتبر است.');
-    const inv = { id: nid(st), no, type: d.type, personId: d.personId, date: d.date, items, discount, note: String(d.note || '').trim() }; if (vr > 0) inv.vatRate = vr;
+    const inv = { id: st.seq, no, type: d.type, personId: d.personId, date: d.date, items, discount, note: String(d.note || '').trim() }; if (vr > 0) inv.vatRate = vr;
     const wh = validWh(st, d.wh); if (wh === undefined) return err('انبار انتخاب‌شده معتبر نیست.'); if (wh != null && wh !== mainWh(st)) inv.wh = wh;
     const tot = Core.invoiceTotals(inv);
     if (tot.total <= 0 && tot.sub <= 0) return err('جمع فاکتور صفر است.');
     if (discount > tot.sub) return err('تخفیف از جمع فاکتور بیشتر است.');
     const paid = d.paid || 0;
     if (!Number.isInteger(paid) || paid < 0 || paid > tot.total) return err('مبلغ پرداخت/دریافت نباید از جمع فاکتور بیشتر باشد.');
+    const trial = {...st, invoices:st.invoices.concat(inv)};
+    const allowPrior = d.type === 'sale';
+    const global = Core.replay(trial).errors;
+    const ge = allowPrior && global.length ? firstWorsenedShortage(global, Core.replay(st).errors) : global[0];
+    if (ge) return newInvoiceStockFailure(st, inv, ge, false);
+    if (Core.multiWh(st)) {
+      const local = whReplay(trial).errors;
+      const we = allowPrior && local.length ? firstWorsenedShortage(local, whReplay(st).errors) : local[0];
+      if (we) return newInvoiceStockFailure(st, inv, we, true);
+    }
     st.invoices.push(inv);
-    const rp = Core.replay(st);
-    if (rp.errors.length) { st.invoices.pop(); st.seq = inv.id; return err(stockErrText(st, rp.errors[0])); }
-    const we = whCheck(st); if (we) { st.invoices.pop(); st.seq = inv.id; return err(we); }
+    st.seq++;
     const label = Core.TYPE_FA[inv.type] + ' - فاکتور ' + no;
     st.tx.push({ id: nid(st), personId: inv.personId, kind: INV_KIND[inv.type], amount: tot.total, type: 'invoice', desc: label, date: inv.date, ref: inv.id, group: null, method: null });
     if (paid > 0) { const A = acctFor(st, d.acct, d.method); st.tx.push({ id: nid(st), personId: inv.personId, kind: PAY_KIND[inv.type], amount: paid, type: (PAY_KIND[inv.type] === 'credit' ? 'receipt' : 'payment'), desc: 'تسویه همزمان - فاکتور ' + no, date: inv.date, ref: inv.id, group: null, initPay: true, method: methodOf(A), acct: A.id }); }
@@ -1785,7 +1893,7 @@
     const bak = st.adjusts.slice(), bakSeq = st.seq;
     if (cur) {
       if (!qty) st.adjusts = st.adjusts.filter(a => a !== cur);
-      else { const i = st.adjusts.indexOf(cur); st.adjusts[i] = Object.assign({}, cur, { qty, cost: cost || cur.cost }); }
+      else st.adjusts = st.adjusts.map(a => a === cur ? {...a, qty, cost:cost || cur.cost} : a);
     } else {
       let first = Core.periodRange('fytd', Core.todayISO(), (st.settings && st.settings.fyMonth) || 1).from; // start of the fiscal year (or the first day of the books if earlier), so back-dated invoices still find the stock
       st.invoices.forEach(inv => { if (inv.date < first) first = inv.date; });
@@ -2720,12 +2828,8 @@
   };
   // quantities per warehouse, replayed in the same order as the stock card; errors = a warehouse going below zero
   function whReplay(st) {
-    const Q = {}, errors = [], add = (w, p, q) => { const m = Q[w] || (Q[w] = {}); m[p] = r3((m[p] || 0) + q); return m[p]; }, ev = [];
-    st.invoices.forEach(inv => ev.push({ date: inv.date, id: inv.id, inv }));
-    st.adjusts.forEach(a => ev.push({ date: a.date, id: a.id, adj: a }));
-    (st.whTx || []).forEach(x => ev.push({ date: x.date, id: x.id, wt: x }));
-    const op = e => (e.adj && e.adj.opening ? 0 : 1);
-    ev.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : op(a) - op(b) || eventOrder(a) - eventOrder(b) || a.id - b.id);
+    const Q = {}, errors = [], add = (w, p, q) => { const m = Q[w] || (Q[w] = {}); m[p] = r3((m[p] || 0) + q); return m[p]; };
+    const ev = stockEvents(st, true);
     for (const e of ev) {
       if (e.inv) { const w = whOf(st, e.inv), sg = e.inv.type === 'purchase' || e.inv.type === 'sale_return' ? 1 : -1; e.inv.items.forEach(l => { const v = add(w, l.productId, sg * l.qty); if (sg < 0 && v < -1e-9) errors.push({ wh: w, productId: l.productId, need: l.qty, have: r3(v + l.qty), invoiceId: e.inv.id }); }); }
       else if (e.adj) { const w = whOf(st, e.adj), v = add(w, e.adj.productId, e.adj.qty); if (e.adj.qty < 0 && v < -1e-9) errors.push({ wh: w, productId: e.adj.productId, need: -e.adj.qty, have: r3(v - e.adj.qty), adjId: e.adj.id }); }
@@ -2764,6 +2868,7 @@
     const c = cleanWhTx(st, d); if (c.error) return err(c.error);
     const bak = Object.assign({}, x); Object.assign(x, { date: d.date, from: c.from, to: c.to, items: c.items, desc: String(d.desc || '').trim().slice(0, 300) });
     const e = whReplay(st).errors[0] || null, se = e ? null : serialMoveError(st, x); if (e || se) { Object.assign(x, bak); return err(e ? whErrText(st, e) : se); }
+    st.whTx = st.whTx.slice();
     return ok({ whTx: x });
   };
   Core.deleteWhTx = function (st, id) {

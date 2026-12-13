@@ -188,6 +188,67 @@ t('sale return serials belong to the same customer and product', () => {
   assert.deepEqual(C.saleReturnSerials(s, b.id, '2026-10-05', 0, phone.id).map(x => x.serial).sort(), [one,two].sort());
 });
 
+t('sale stock and serial availability follow the invoice date and warehouse', () => {
+  const {s, a, b} = world();
+  const phone = C.addProduct(s, {name:'آیفون تست تاریخ', serialReq:true}).product;
+  const serial = '490154203237518';
+  const date = '2026-10-02', next = '2026-10-03';
+  const items = [{productId:phone.id, qty:1, price:1000, note:serial}];
+  const other = C.addWarehouse(s, {name:'انبار شعبه'}).warehouse.id, main = C.mainWh(s);
+  assert.ok(C.addInvoice(s, {type:'purchase',personId:b.id,date:next,items,wh:main}).ok);
+  assert.deepEqual(C.invoiceStockView(s, 0, main, date)(phone.id), {current:1,prior:0,atDate:0,available:0});
+  assert.equal(C.invoiceSerialsInStock(s, phone.id, 0, main, date).length, 0);
+  assert.equal(C.invoiceStockView(s, 0, other, next)(phone.id).available, 0);
+  assert.equal(C.invoiceSerialsInStock(s, phone.id, 0, other, next).length, 0);
+  const old = JSON.stringify(s);
+  const bad = C.addInvoice(s, {type:'sale',personId:a.id,date,items,wh:main});
+  assert.equal(bad.stockIssue,true);
+  assert.match(bad.error,/تاریخ کسری/);
+  assert.match(bad.error,/موجودی فعلی/);
+  assert.equal(JSON.stringify(s), old);
+  assert.ok(C.addWhTx(s, {date:next,from:main,to:other,items}).ok);
+  assert.equal(C.invoiceStockView(s, 0, main, next)(phone.id).available, 0);
+  assert.equal(C.invoiceStockView(s, 0, other, next)(phone.id).available, 1);
+  assert.equal(C.invoiceSerialsInStock(s, phone.id, 0, other, next)[0].serial, serial);
+  assert.ok(C.addInvoice(s, {type:'sale',personId:a.id,date:next,items,wh:other}).ok);
+  assert.deepEqual(C.audit(s), []);
+});
+
+t('new sale protects later stock and does not inherit unrelated legacy shortages', () => {
+  const {s, a, b, p} = world();
+  const q = C.addProduct(s,{name:'کالای دارای کسری قدیمی',serialReq:false}).product;
+  const day = '2026-10-02', next = '2026-10-03', last = '2026-10-04';
+  const lines = productId => [{productId,qty:1,price:200}];
+  const add = (type,personId,date,productId) => C.addInvoice(s,{type,personId:personId.id,date,items:lines(productId)});
+  assert.ok(add('purchase',b,D,p.id).ok);
+  assert.ok(add('sale',a,next,p.id).ok);
+  assert.ok(add('purchase',b,last,p.id).ok);
+  assert.deepEqual(C.invoiceStockView(s,0,null,day)(p.id), {current:1,prior:0,atDate:1,available:0});
+  const bad = add('sale',a,day,p.id);
+  assert.equal(bad.stockIssue,true);
+  assert.match(bad.error,/فاکتور فروش شماره/);
+  // A legacy shortage on another product remains visible in audit but does not block this sale.
+  s.invoices.push({id:s.seq++,no:'99',type:'sale',personId:a.id,date:D,items:lines(q.id),discount:0});
+  assert.equal(C.replay(s).errors.length,1);
+  assert.ok(add('sale',a,last,p.id).ok);
+  assert.equal(C.replay(s).errors.length,1);
+  assert.equal(C.replay(s).errors[0].productId,q.id);
+  assert.equal(add('sale',a,last,q.id).ok,false);
+});
+
+t('editing an earlier opening balance refreshes stock and invoice availability', () => {
+  const {s,p} = world();
+  const other = C.addProduct(s,{name:'کالای دیگر'}).product;
+  assert.ok(C.setOpeningStock(s,p.id,1,100).ok);
+  assert.ok(C.setOpeningStock(s,other.id,1,100).ok);
+  const date = C.todayISO();
+  assert.equal(C.replay(s).stock[p.id].stock,1);
+  assert.equal(C.invoiceStockView(s,0,null,date)(p.id).available,1);
+  assert.ok(C.setOpeningStock(s,p.id,2,100).ok);
+  assert.equal(C.replay(s).stock[p.id].stock,2);
+  assert.equal(C.invoiceStockView(s,0,null,date)(p.id).available,2);
+});
+
 t('csv & statement text', () => { assert.strictEqual(C.csv([['a,b', 'c"d'], [1, null]]), '"a,b","c""d"\r\n1,'); const { s, a } = world(); C.addTx(s, { personId: a.id, kind: 'debit', amount: 5, date: D, desc: 'x' }); assert.ok(/مانده نهایی: ۵/.test(C.statementText(s, a.id))); });
 
 // randomized invariants: any sequence of ops keeps audit clean and ledger == sum of invoices/payments
