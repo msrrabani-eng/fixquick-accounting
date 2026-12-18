@@ -399,7 +399,7 @@ function setInvoicePerson(id) {
   f.pid.value = id || '';
   $('#nf-p', f).textContent = id ? personName(+id) : 'انتخاب شخص…';
   $('#nf-px', f).hidden = !id;
-  if (f.type.value === 'sale_return') calcInvoice();
+  calcInvoice();
   Drafts.touch(f);
 }
 function pageNewInvoice(type, preset) {
@@ -1025,11 +1025,37 @@ async function resetDataFlow() {
   };
 }
 async function restoreFile(e) { const file = e.target.files[0]; e.target.value = ''; if (!file) return; await restoreText(await file.text()); }
+async function prepareRestore() {
+  await saveChain;
+  if (!storageReady || storageFault) {
+    toast('ذخیره‌سازی در دسترس نیست. بازیابی متوقف شد.', true);
+    return false;
+  }
+  try {
+    await kvSet('state_before_restore', JSON.stringify(S));
+    return true;
+  } catch (error) {
+    toast('نسخه ایمنی ذخیره نشد. بازیابی متوقف شد. فضای خالی دستگاه را بررسی کنید.', true);
+    return false;
+  }
+}
+async function commitRestore(previousState) {
+  try {
+    await licCheck();
+    if (await save()) return true;
+  } catch (error) { diagLog('restore', String(error)); }
+  S = previousState;
+  applySettings(S.settings);
+  await licCheck();
+  toast('بازیابی ناموفق بود. اطلاعات قبلی حفظ شد.', true);
+  return false;
+}
 async function restoreText(text) {
   const r = Core.parseBackup(text); if (!r.ok) return toast(r.error, true);
   const st = r.state; if (!(await confirmBox('اطلاعات فعلی کاملاً با فایل پشتیبان جایگزین می‌شود (' + fa(st.people.length) + ' شخص، ' + fa(st.invoices.length) + ' فاکتور، ' + fa(st.tx.length) + ' تراکنش). ادامه می‌دهید؟', 'جایگزین کن', true))) return;
-  try { await kvSet('state_before_restore', JSON.stringify(S)); } catch (x) { /* ignore */ }
-  const au0 = S.settings.auth, wasAdmin = isAdmin(); S = Object.assign(Core.emptyState(), st); S.settings.serialCoreStrict = true; if (!S.settings.auth && au0) S.settings.auth = au0; applySettings(S.settings); await licCheck(); await save(); toast('بازیابی انجام شد.'); goHash('#/home'); render();
+  if (!(await prepareRestore())) return;
+  const previousState = S;
+  const au0 = S.settings.auth, wasAdmin = isAdmin(); S = Object.assign(Core.emptyState(), st); S.settings.serialCoreStrict = true; if (!S.settings.auth && au0) S.settings.auth = au0; applySettings(S.settings); if (!(await commitRestore(previousState))) return; toast('بازیابی انجام شد.'); goHash('#/home'); render();
   if (!wasAdmin) authGate(); // the restored file may have other users: log in again
 }
 
@@ -1339,8 +1365,9 @@ async function authRestore(text) {
   const st = r.state, has = S.people.length + S.products.length + S.invoices.length + S.tx.length;
   const msg = 'این فایل شامل ' + fa(st.people.length) + ' شخص، ' + fa(st.products.length) + ' کالا و ' + fa(st.invoices.length) + ' فاکتور است' + (st.settings.auth ? ' (حساب کاربری «' + st.settings.auth.user + '»)' : '') + '.' + (has ? ' اطلاعات فعلی این گوشی با آن جایگزین می‌شود.' : '') + ' ادامه می‌دهید؟';
   if (!(await confirmBox(msg, 'بازیابی', !!has))) return;
-  try { await kvSet('state_before_restore', JSON.stringify(S)); } catch (x) { /* ignore */ }
-  const au0 = S.settings.auth; S = Object.assign(Core.emptyState(), st); S.settings.serialCoreStrict = true; if (!S.settings.auth && au0) S.settings.auth = au0; applySettings(S.settings); legacyOk = false; await licCheck(); await save();
+  if (!(await prepareRestore())) return;
+  const previousState = S;
+  const au0 = S.settings.auth; S = Object.assign(Core.emptyState(), st); S.settings.serialCoreStrict = true; if (!S.settings.auth && au0) S.settings.auth = au0; applySettings(S.settings); if (!(await commitRestore(previousState))) return; legacyOk = false;
   if (S.settings.auth) { toast('بازیابی شد. با نام کاربری و رمز قبلی وارد شوید.'); authGate(); }
   else if (S.settings.pinHash) { toast('بازیابی شد. رمز ۴ رقمی قبلی را بزنید.'); authGate(); }
   else { toast('اطلاعات بازیابی شد؛ این پشتیبان حساب کاربری نداشت. یک حساب بسازید.'); authRegister(); }
@@ -1446,9 +1473,15 @@ function invoiceRowStock(row,view) {
   const avgC=can('cost')?Math.round((Core.replay(S).stock[p.id]||{avg:0}).avg):0;
   const warehouse = f.wh && f.wh.selectedOptions[0]?.textContent;
   const currentLabel = warehouse ? 'موجودی فعلی «'+warehouse+'»: ' : 'موجودی فعلی: ';
-  const perDate = q.atDate != null ? ' · قابل ثبت در تاریخ فاکتور: ' + Core.fmtQty(q.available) : '';
-  el.innerHTML=esc(currentLabel+Core.fmtQty(q.current)+' '+p.unit+perDate)+(q.prior?' · '+esc('با احتساب اقلام قبلی: '+Core.fmtQty(q.available)):'')+(avgC?' · میانگین خرید: <b>'+fmt(avgC)+'</b>':'')+(last?' · <b class="lastp">آخرین قیمت '+(saleSide?'به':'از')+' همین شخص: '+fmt(last.price)+' ('+fmtDate(last.date)+')</b>':'');
-  el.classList.toggle('debit',q.available<=0);
+  const perDate = q.atDate != null ? 'قابل ثبت در تاریخ فاکتور: ' + Core.fmtQty(q.available) : '';
+  const outgoing = saleSide || type === 'purchase_return';
+  const shortage = outgoing && q.available < Core.parseQty($('[name=qty]',row).value);
+  el.innerHTML = '<span>'+esc(currentLabel+Core.fmtQty(q.current)+' '+p.unit)+'</span>' +
+    (perDate ? '<span class="'+(shortage?'debit':'')+'">'+esc(perDate)+'</span>' : '') +
+    (q.prior ? '<span>با احتساب اقلام قبلی: '+esc(Core.fmtQty(q.available))+'</span>' : '') +
+    (avgC ? '<span>میانگین خرید: <bdi>'+fmt(avgC)+'</bdi></span>' : '') +
+    (last ? '<span class="lastp">آخرین قیمت '+(saleSide?'به':'از')+' همین شخص: <bdi>'+fmt(last.price)+'</bdi> ('+fmtDate(last.date)+')</span>' : '');
+  el.classList.remove('debit');
 }
 // put a product into an invoice row: price = what this person paid last time (same kind of invoice), else the product's default price
 function fillRowProduct(row, p) {

@@ -115,7 +115,7 @@ jobs:
           block = ('    signingConfigs {\n        fixq {\n            storeFile file("' + ks + '")\n'
                    '            storePassword "android"\n            keyAlias "androiddebugkey"\n            keyPassword "android"\n        }\n    }\n')
           g, n1 = re.subn(r'^android \{\n', lambda m: m.group(0) + block, g, count=1, flags=re.M)
-          g, n2 = re.subn(r'^(\s*)buildTypes \{\n', lambda m: m.group(0) + m.group(1) + '    debug {\n' + m.group(1) + '        signingConfig signingConfigs.fixq\n' + m.group(1) + '    }\n', g, count=1, flags=re.M)
+          g, n2 = re.subn(r'^(\s*)buildTypes \{\n', lambda m: m.group(0) + m.group(1) + '    debug {\n' + m.group(1) + '        debuggable false\n' + m.group(1) + '        signingConfig signingConfigs.fixq\n' + m.group(1) + '    }\n', g, count=1, flags=re.M)
           assert n1 == 1 and n2 == 1, (n1, n2)
           open(f, 'w').write(g)
           PY
@@ -134,6 +134,7 @@ jobs:
         run: |
           AAPT=$(ls "$ANDROID_HOME"/build-tools/*/aapt | sort -V | tail -1)
           "$AAPT" dump badging FixQuick-Accounting.apk > apk-badging.txt
+          if grep -q '^application-debuggable' apk-badging.txt; then echo 'Debugging must be disabled'; exit 1; fi
           EXPECTED_CODE=$((100000 + ${{ github.run_number }}))
           PACKAGE_LINE=$(sed -n '1p' apk-badging.txt)
           printf '%s\n' "$PACKAGE_LINE"
