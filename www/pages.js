@@ -33,11 +33,13 @@ function pageHome() {
     [can('money') && feat('transfer'), 'transfer', '', 'transfer', 'حواله'],
     [can('money') && feat('cheques'), 'spendChequeHome', '', 'cheque', 'خرج چک']
   ].filter(x => x[0]);
+  Desk.order(quick);
   h += '<section class="hact" aria-label="ثبت عملیات"><div class="hbig">' + primary.map(([, type, icon, label]) =>
     '<button class="hq2 home-primary" data-act="newInv" data-t="' + type + '">' + ico(icon) + '<span>' + label + '</span><i aria-hidden="true">‹</i></button>'
   ).join('') + '</div>' + (quick.length ? '<div class="hsmall">' + quick.map(([, act, type, icon, label]) =>
     '<button class="hq2" data-act="' + act + '"' + (type ? ' data-t="' + type + '"' : '') + '>' + ico(icon) + '<span>' + label + '</span></button>'
   ).join('') + '</div>' : '') + '</section>';
+  h += Desk.homeTools();
   const tools = [
     routeAllowed('vouchers') ? '<button class="btn ghost fq-home-docs" data-act="docGo" data-f="all" data-home="1">' + ico('file') + 'اسناد ثبت‌شده</button>' : '',
     can('reports') ? '<button class="btn ghost" data-act="go" data-h="#/safety">' + ico('shield') + 'کنترل خطا</button>' : ''
@@ -45,6 +47,7 @@ function pageHome() {
   if (tools.length) h += '<div class="home-tools">' + tools.join('') + '</div>';
   if (can('backup') && hasData && (days === null || days > 7)) h += '<div class="alert warn">' + ico('save') + (days === null ? 'هنوز پشتیبان نگرفته‌اید.' : 'آخرین پشتیبان ' + fa(days) + ' روز پیش بوده.') + ' <button class="lnk" data-act="saveLocal">ذخیره کن</button></div>';
   const draftNames = { 'invoice:sale':'فاکتور فروش', 'invoice:purchase':'فاکتور خرید', 'invoice:sale_return':'برگشت از فروش', 'invoice:purchase_return':'برگشت از خرید', 'transfer:new':'حواله بین اشخاص', 'bank-transfer:new':'انتقال بین بانک و صندوق', 'cheque:new':'ثبت چک', 'cheque:legacy:new':'چک / قسط یادآور', 'expense:new':'ثبت هزینه', 'tx:receipt:new':'دریافت', 'tx:payment:new':'پرداخت', 'tx:manual:new':'تراکنش حساب', 'person:new':'ثبت شخص جدید', 'product:new':'ثبت کالای جدید', 'product:invoice:new':'کالای جدید داخل فاکتور', 'account:bank:new':'حساب بانکی جدید', 'account:cash:new':'صندوق جدید', 'voucher:new':'سند حسابداری جدید', 'warehouse-transfer:new':'حواله انتقال انبار', 'warehouse:new':'انبار جدید' };
+  Desk.draftNames(draftNames);
   const drafts = Drafts.list().filter(x => (draftNames[x.kind] || x.kind.startsWith('invoice:edit:')) &&
     (!x.kind.startsWith('invoice:purchase') || can('purchase')) &&
     (!/(cheque|transfer|tx:|expense|account:)/.test(x.kind) || can('money')) &&
@@ -345,6 +348,7 @@ function pageInvoice(id) {
   const info = Core.invoiceInfo(S, i); const pays = S.tx.filter(t => t.ref === i.id && (t.type === 'receipt' || t.type === 'payment'));
   const dirTxt = i.type === 'sale' || i.type === 'purchase_return' ? 'دریافت' : 'پرداخت';
   let h = '<div class="card ui2-doc-head"><div class="kv"><span>نوع</span><b>' + Core.TYPE_FA[i.type] + '</b><span>شماره</span><b>' + fa(i.no) + '</b><span>شخص</span><b><a data-act="go" data-h="#/person/' + i.personId + '">' + esc(personName(i.personId)) + '</a></b><span>تاریخ</span><b>' + fmtDate(i.date) + '</b>' + (S.warehouses && S.warehouses.length ? '<span>انبار</span><b>' + esc(whName(Core.whOf(S, i))) + '</b>' : '') + (i.note ? '<span>توضیحات</span><b>' + esc(i.note) + '</b>' : '') + '</div></div>';
+  h += Desk.copyButtons(i);
   h += '<div class="card flush ui2-doc-lines"><div class="lh it"><span>کالا</span><span>تعداد</span><span>قیمت</span><span>جمع</span></div>' + info.lines.map(l => '<div class="lr it"><span><b>' + esc(prodName(l.productId)) + '</b>' + (l.note ? '<small class="sn-t">' + ico('tag') + esc(l.note) + Core.extractSerials(l.note).map(sn => ' <button class="lnk snh" data-act="searchGo" data-q="' + esc(sn) + '">تاریخچه</button>').join('') + '</small>' : '') + '</span><span>' + Core.fmtQty(l.qty) + ' ' + esc(unitOf(l.productId)) + '</span><span>' + fmt(l.price) + '</span><span>' + fmt(l.gross) + '</span></div>').join('') + '</div>';
   h += '<div class="card"><div class="kv"><span>جمع اقلام</span><b>' + fmt(info.sub) + '</b>' + (info.discount ? '<span>تخفیف</span><b class="ora">' + fmt(info.discount) + '</b>' : '') + (info.vat ? '<span>ارزش افزوده (' + fa(info.vatRate) + '٪)</span><b>' + fmt(info.vat) + '</b>' : '') + '<span>جمع نهایی</span><b class="big">' + fmt(info.total) + ' ' + UNIT() + '</b><span></span><small class="mw kvw">' + Core.moneyWords(info.total) + '</small><span>' + (dirTxt === 'دریافت' ? 'دریافت‌شده' : 'پرداخت‌شده') + '</span><b>' + fmt(info.paid) + '</b><span>مانده این فاکتور</span><b class="' + (info.remaining ? 'debit' : 'credit') + '">' + fmt(info.remaining) + '</b></div></div>';
   if (pays.length) h += '<div class="card"><div class="ch">پرداخت‌ها</div>' + pays.map(t => '<button class="row" data-act="txOpen" data-id="' + t.id + '"><span><b>' + fmtDate(t.date) + '</b><small>' + payWhere(t) + '</small></span><em>' + fmt(t.amount) + '</em></button>').join('') + '</div>';
@@ -434,7 +438,8 @@ function pageNewInvoice(type, preset) {
       try { await submitInvoice(e); } finally { submit.disabled = false; }
     };
     if($('#mix-invoice-open')){$('#mix-invoice-open').onclick=mixedInvoiceOpen;$('#mix-invoice-clear').onclick=()=>{delete f.dataset.mixed;f.paid.value='';mixedInvoiceRefresh(f);calcInvoice();Drafts.touch(f);};mixedInvoiceRefresh(f);}
-    const dk = invoiceDraftKey(type,ed);
+    const dk = Desk.key(invoiceDraftKey(type,ed),ed);
+    f.dataset.dk=dk;
     Drafts.bind(f,dk,{
       getExtra: () => ({rows: $$('.it-row',f).map(r=>({pid:r.dataset.pid || '',qty:$('[name=qty]',r).value,price:$('[name=price]',r).value,note:$('[name=sn]',r).value,serials:invoiceSerialFields(r).map(input=>input.value)})),mixed:mixedRowsOf(f)}),
       beforeRestore: ex => {if(Array.isArray(ex.mixed)&&!ed&&can('money'))f.dataset.mixed=JSON.stringify(ex.mixed); if (!Array.isArray(ex.rows)) return;
@@ -446,6 +451,10 @@ function pageNewInvoice(type, preset) {
         }); if (!$$('.it-row',f).length) addRow();
       },
       afterRestore: () => {
+        if(!ed && S.invoices.some(i=>i.type===type && String(i.no)===Core.toEn(f.no.value))){
+          f.no.value=fa(Core.nextInvoiceNo(S,type));
+          toast('شماره قبلی استفاده شده بود. شماره جدید را بررسی کنید.');
+        }
         const restoredPerson = Core.byId(S.people, +f.pid.value);
         $('#nf-p', f).textContent = restoredPerson ? restoredPerson.name : 'انتخاب شخص…';
         $('#nf-px', f).hidden = !restoredPerson;
@@ -453,6 +462,8 @@ function pageNewInvoice(type, preset) {
         calcInvoice();
       }
     });
+    Desk.invoice(f,ed);
+
   } };
 }
 // Invoice storage keeps the existing line note format. The form edits serials individually.
@@ -1125,7 +1136,7 @@ const actions = {
   resumeDraft: d => {
     const k=String(d.k||''), data=Drafts.get(k); if(!data)return toast('این پیش‌نویس دیگر موجود نیست.',true);
     if(k.startsWith('invoice:edit:')){const id=+k.split(':').pop();if(!can('edit')||!Core.byId(S.invoices,id)) return toast('ویرایش فاکتور مجاز نیست.',true); return goHash('#/edit/'+id);}
-    if(k.startsWith('invoice:')){const t=k.slice(8);if(!Core.TYPE_FA[t])return;if((t==='purchase'||t==='purchase_return')&&!can('purchase'))return;return goHash('#/new/'+t);}
+    if(k.startsWith('invoice:')){const [t,slot]=k.slice(8).split(':');if(!Core.TYPE_FA[t])return;if((t==='purchase'||t==='purchase_return')&&!can('purchase'))return;return goHash('#/new/'+t+(slot?'?slot='+encodeURIComponent(slot):''));}
     if(k==='person:new'){if(can('people'))return personForm(); return;}
     if(k==='product:new'){if(can('warehouse'))return productForm(); return;}
     if(k==='product:invoice:new'){if(can('warehouse'))return productForm(null,{inInvoice:true});return;}
@@ -1264,6 +1275,7 @@ function render(opt) {
   main.dataset.page = routeAllowed(page) ? page : 'restricted';
   if (res.mount) res.mount();
   ui2Mount(main, page);
+  Desk.mount(main,page);
   if(typeof paintUpdateNotice==='function')paintUpdateNotice();
   if(typeof refreshSearchViewport==='function')refreshSearchViewport();
 }
@@ -1296,7 +1308,7 @@ function actAllowed(el) {
   return true;
 }
 document.addEventListener('click', e => {
-  const b = e.target.closest('[data-act]'); if (!b) return; const fn = actions[b.dataset.act]; if (fn) { e.preventDefault(); try { const r = fn(b.dataset, b, e); if (r && r.catch) r.catch(x => { diagLog('action', x && x.message || x, x && x.stack, b.dataset.act); toast('خطایی رخ داد؛ از تنظیمات «گزارش خطا» را بفرستید.', true); }); } catch (x) { diagLog('action', x.message, x.stack, b.dataset.act); toast('خطایی رخ داد؛ از تنظیمات «گزارش خطا» را بفرستید.', true); } }
+  const b = e.target.closest('[data-act]'); if (!b) return; const fn = actions[b.dataset.act]; if(fn && actAllowed(b)) Desk.count(b.dataset); if (fn) { e.preventDefault(); try { const r = fn(b.dataset, b, e); if (r && r.catch) r.catch(x => { diagLog('action', x && x.message || x, x && x.stack, b.dataset.act); toast('خطایی رخ داد؛ از تنظیمات «گزارش خطا» را بفرستید.', true); }); } catch (x) { diagLog('action', x.message, x.stack, b.dataset.act); toast('خطایی رخ داد؛ از تنظیمات «گزارش خطا» را بفرستید.', true); } }
 });
 let lastSearchMs = 0, searchT;
 document.addEventListener('input', e => {
@@ -1350,6 +1362,7 @@ let nextSession = null;
 function authClose() { const o = $('#auth'); if (o) o.remove(); lockedNow = false; if (nextSession) { CUR = nextSession; nextSession = null; } else setAdminSession(); }
 function pwField(name, label, ac) { return '<label class="fld"><span>' + label + '</span><input class="inp ltr" type="password" name="' + name + '" id="pw-' + name + '" autocomplete="' + (ac || 'current-password') + '"></label>'; }
 function authGate(relock) {
+  Desk.reset();
   if (!S.settings.auth) { if (S.settings.pinHash && !legacyOk) { showLockLegacy(); return; } return authWelcome(); }
   lockedNow = true; bioCheck().then(() => { if (lockedNow) authLogin(); });
 }

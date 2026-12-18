@@ -78,11 +78,13 @@ function promptUnlock() {
       const ct = Core.closedTo(st); // a closed fiscal year never changes, not even with the manager's password
       if (dates && ct && name !== 'closeYear' && name !== 'reopenYear' && dates(st, ...a).some(d => d && d <= ct)) return no('این سند در سال مالی بسته‌شده (تا ' + fmtDate(ct) + ') است. برای تغییر، اول از «سال مالی و بستن حساب‌ها» بستن آن سال را برگردانید.');
       if (dates && lockDate() && Date.now() > unlockUntil && dates(st, ...a).some(isLocked)) { setTimeout(promptUnlock, 60); return no('این سند در دوره قفل‌شده (تا ' + fmtDate(lockDate()) + ') است.'); }
+      const before = Desk.before(name, dates ? dates(st,...a) : []);
       const seq0 = st.seq, r = f.call(this, st, ...a);
       if (r && r.ok && st.seq > seq0) { // remember who made each new record
         const who = curName();
         if (who) for (const k of ['invoices', 'tx', 'expenses', 'cheques', 'adjusts', 'vouchers', 'whTx']) { if (!st[k]) continue; const arr = st[k]; for (let i = arr.length - 1; i >= 0 && arr[i].id >= seq0; i--) arr[i].by = who; }
       }
+      if (r && r.ok) Desk.changed(before, name, r, a);
       return r;
     };
   });

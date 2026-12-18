@@ -22,6 +22,7 @@ function save() {
   dataVer++;
   let json;
   try { json = JSON.stringify(S); } catch (e) { toast('خطا در آماده‌سازی ذخیره: ' + (e.message || e), true); return Promise.resolve(false); }
+  const undoCandidate = Desk.pendingSave();
   const job = saveChain.then(async () => {
     if (storageFault) return false;
     if (Date.now() - lastPrev > 3600e3) {
@@ -30,6 +31,7 @@ function save() {
       lastPrev = Date.now();
     }
     await kvSet('state', json);
+    Desk.saved(undoCandidate, json);
     return true;
   }).catch(e => {
     storageFault = true;
@@ -203,24 +205,13 @@ function enhanceMoney(root) {
     if (i._mw) { mwUpdate(i); return; }
     const w = document.createElement('span'); w.className = 'mwrap'; i.parentNode.insertBefore(w, i); w.appendChild(i);
     const b = document.createElement('button'); b.type = 'button'; b.className = 'z3'; b.tabIndex = -1; b.textContent = '000'; b.setAttribute('aria-label', 'افزودن سه صفر'); w.appendChild(b);
+    Desk.money(i,w,b);
     const m = document.createElement('small'); m.className = 'mw'; i._mw = m;
     const note = i.closest('.it-row')?.querySelector(':scope > .invoice-line-note, :scope > .fld.sn');
     if (note) note.before(m); else w.after(m);
     mwUpdate(i);
   });
 }
-// the «۰۰۰» key keeps the keyboard open and adds three zeros where the cursor is
-document.addEventListener('pointerdown', e => { if (e.target.closest && e.target.closest('.z3')) e.preventDefault(); }, true);
-document.addEventListener('click', e => {
-  const b = e.target.closest && e.target.closest('.z3'); if (!b) return; e.preventDefault();
-  const i = b.parentNode.querySelector('input'); if (!i) return; const v = i.value, raw = Core.toEn(v).replace(/[^\d.]/g, '');
-  if (!raw || /^0+$/.test(raw)) { i.focus(); return; }
-  let pos = i.selectionStart == null ? v.length : i.selectionStart; const digitsBefore = Core.toEn(v.slice(0, pos)).replace(/[^\d.]/g, '').length;
-  const nr = raw.slice(0, digitsBefore) + '000' + raw.slice(digitsBefore); i.value = nr; i.dispatchEvent(new Event('input', { bubbles: true }));
-  // put the cursor right after the inserted zeros
-  let cnt = 0, at = i.value.length; const target = digitsBefore + 3; for (let k = 0; k < i.value.length; k++) { if (/[\d۰-۹.]/.test(i.value[k])) cnt++; if (cnt === target) { at = k + 1; break; } }
-  i.focus(); try { i.setSelectionRange(at, at); } catch (x) { /* ignore */ }
-});
 function readDate(root, name) { const i = $('[name="' + name + '"]', root); return Core.jalaliToIso(i.value); }
 function readMoney(root, name) { const i = $('[name="' + name + '"]', root); return i.value.trim() === '' ? 0 : Core.parseMoney(i.value); }
 

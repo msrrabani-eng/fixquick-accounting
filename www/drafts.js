@@ -70,7 +70,7 @@ const Drafts = (() => {
       save() {
         if (halted) return false;
         const obj = snapshot(), body = JSON.stringify(obj);
-        if (!previous && body === initial) return true; // untouched form has nothing to preserve
+        if (!previous && body === initial) { if(get(kind)) discard(kind); return true; } // untouched form has nothing to preserve
         const val = JSON.stringify({version:VERSION,at:Date.now(),...obj});
         if (val.length > MAX) { if (typeof toast === 'function') toast('پیش‌نویس بسیار بزرگ است؛ برخی اقلام را کوتاه کنید.',true); return false; }
         try { localStorage.setItem(storageKey(kind), val); return true; }
@@ -108,7 +108,7 @@ const Drafts = (() => {
     return true;
   }
   function touch(form) { const c = controllers.get(form); if(c) c.touch(); }
-  function saved(form) { const c = controllers.get(form); if (c) c.save(); }
+  function saved(form) { const c = controllers.get(form); return !c || c.save(); }
   function clear(form) { const c = controllers.get(form); if(c) c.clear(); }
   function attachSheet(sh,kind,hooks={}) {
     if (!sh) return null;
