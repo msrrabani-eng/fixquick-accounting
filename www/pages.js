@@ -918,7 +918,7 @@ function pageMore(onlyEntries) {
   const row = (ic, t, act, sub) => { const html = '<button class="row more-item" type="button" ' + (act[0] === '#' ? 'data-act="go" data-h="' + act + '"' : 'data-act="' + act + '"') + '><i class="more-item-icon">' + ico(ic) + '</i><span><b>' + t + '</b>' + (sub ? '<small>' + sub + '</small>' : '') + '</span><em aria-hidden="true">‹</em></button>'; const dataset = act[0] === '#' ? {act:'go',h:act} : {act}; if (!actAllowed({dataset}) || !featAllowed({dataset}) || (act[0] === '#' && !routeAllowed(act.split('/')[1]))) return ''; entries.push({t,sub,html}); return html; };
   const open = S.cheques.filter(c => !c.done).length, cost = can('cost') && can('reports');
   const sec = (title, ic, items) => { items = items.filter(Boolean); return items.length ? menu019Group(title, ic, items.join(''), '', fa(items.length) + ' گزینه') : ''; };
-  let h = '<div class="menu019"><div class="card flush menu019-quick">' + row('settings', 'تنظیمات و مدیریت', '#/settings') + (can('backup') ? row('save', 'پشتیبان‌گیری و بازیابی', '#/settings/backup') : '') + row('book', 'راهنما و واژه‌نامه حسابداری', 'helpAll') + row('archive','بایگانی اشخاص','#/archive',fa(S.people.filter(p=>p.archived).length)+' شخص بایگانی‌شده') + '</div><div class="ch gs-h">دسته‌بندی امکانات</div>'; h += sec('اسناد و عملیات روزانه', 'receipt', [
+  let h = '<div class="menu019"><div class="card flush menu019-quick">' + row('settings', 'تنظیمات و مدیریت', '#/settings') + (can('backup') ? row('save', 'پشتیبان‌گیری و بازیابی', '#/settings/backup') : '') + row('settings','افزونه‌ها','bankSettings') + row('book', 'راهنما و واژه‌نامه حسابداری', 'helpAll') + row('archive','بایگانی اشخاص','#/archive',fa(S.people.filter(p=>p.archived).length)+' شخص بایگانی‌شده') + '</div><div class="ch gs-h">دسته‌بندی امکانات</div>'; h += sec('اسناد و عملیات روزانه', 'receipt', [
     feat('cheques') && row('cheque', 'چک‌ها (دریافتی و پرداختی)', '#/cheques', open ? fa(open) + ' مورد در جریان' : 'در صندوق، واگذار به بانک، وصول، خرج، برگشت'),
     feat('expenses') && row('cash', 'هزینه‌ها', '#/expenses', 'اجاره، حقوق، قبوض و…'),
     can('money') && row('transfer','اسناد ترکیبی','#/mixed','سوابق، ثبت و ابطال'), feat('transfer') && row('transfer', 'حواله بین اشخاص', 'transfer', 'انتقال بدهی از یک شخص به دیگری')]);
@@ -1106,6 +1106,7 @@ function recentSaleProducts(stock, limit = 8) {
   return [...recent];
 }
 const actions = {
+  bankSettings:()=>BankUI.settings(),bankInbox:()=>BankUI.inbox(),
   riskOpen: d=>{if(isAdmin()||can('reports'))openRiskSource(d);},
   rasOpen:()=>goHash('#/ras'), updatesOpen:()=>goHash('#/updates'),
   mixedChoose:d=>mixedChoose(+d.p||null),mixedView:d=>mixedView(+d.id),mixedInvPay:d=>{const i=Core.byId(S.invoices,+d.id);if(!i||!can('money'))return;mixedEditor({type:['sale','purchase_return'].includes(i.type)?'receipt':'payment',personId:i.personId,invoiceId:i.id,total:Core.invoiceInfo(S,i).remaining});},
@@ -1275,7 +1276,7 @@ function render(opt) {
   main.dataset.page = routeAllowed(page) ? page : 'restricted';
   if (res.mount) res.mount();
   ui2Mount(main, page);
-  Desk.mount(main,page);
+  Desk.mount(main,page); BankUI.mount(main,page);
   if(typeof paintUpdateNotice==='function')paintUpdateNotice();
   if(typeof refreshSearchViewport==='function')refreshSearchViewport();
 }
@@ -1359,9 +1360,9 @@ function authOverlay(html) {
   o.innerHTML = '<div class="auth-box"><img class="auth-logo" src="logo.png" alt="">' + html + '</div>'; return o;
 }
 let nextSession = null;
-function authClose() { const o = $('#auth'); if (o) o.remove(); lockedNow = false; if (nextSession) { CUR = nextSession; nextSession = null; } else setAdminSession(); }
+function authClose() { setTimeout(BankUI.refresh,0); const o = $('#auth'); if (o) o.remove(); lockedNow = false; if (nextSession) { CUR = nextSession; nextSession = null; } else setAdminSession(); }
 function pwField(name, label, ac) { return '<label class="fld"><span>' + label + '</span><input class="inp ltr" type="password" name="' + name + '" id="pw-' + name + '" autocomplete="' + (ac || 'current-password') + '"></label>'; }
-function authGate(relock) {
+function authGate(relock) { BankUI.lock();
   Desk.reset();
   if (!S.settings.auth) { if (S.settings.pinHash && !legacyOk) { showLockLegacy(); return; } return authWelcome(); }
   lockedNow = true; bioCheck().then(() => { if (lockedNow) authLogin(); });
