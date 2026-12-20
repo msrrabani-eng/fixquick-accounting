@@ -17,6 +17,9 @@ import java.util.*;
 import org.json.*;
 
 public class BankReceiver extends BroadcastReceiver {
+    static final java.util.regex.Pattern BLOCK=java.util.regex.Pattern.compile("(?i)رمز|پویا|کد\\s*(ورود|تایید|تأیید|فعال|امنیت|یکبار)|اعتبارسنجی|otp|pass(word|code)?|cvv|login|verification|https?:|ورود|ت[اأ]یید|تائید|خوش\\s*آمد|درخواست|ناموفق|نا\\s*موفق|انجام\\s*نشد|نشد|نگردید|نشده|عدم\\s*(پرداخت|واریز|برداشت|موفقیت)|لغو|ابطال|خطا|موفق\\s*نبود|در\\s*(انتظار|حال\\s*پردازش)|وارد\\s*کنید|وارد\\s*نمایید|اعتبار\\s*کد|کد\\s*[:：]?\\s*[0-9]{4,8}(?:\\D|$)|فعال\\s*سازی|یک\\s*بار\\s*مصرف|سررسید|مسدود|غیرمجاز|تبلیغ|کافی\\s*نیست|واریز\\s*کنید|پرداخت\\s*کنید|خواهد\\s*شد|انجام\\s*نپذیرفت");
+    static final java.util.regex.Pattern EVENT=java.util.regex.Pattern.compile("واریز|برداشت|افزایش|کاهش|بستانکار|بدهکار|انتقال|خرید|دریافت|پرداخت|کارمزد|وصول|برگشت وجه|پایا|ساتنا|نشست|پرید|(?:^|\\s)[+-]\\s*[0-9]");
+    static final java.util.regex.Pattern NUMBER=java.util.regex.Pattern.compile("[0-9]");
     private static final String KEY="fq.bank.queue.1";
     private static AtomicFile file(Context c,String k) throws Exception {
         if(!k.matches("[a-f0-9]{32}"))throw new IOException();
@@ -74,8 +77,13 @@ public class BankReceiver extends BroadcastReceiver {
                     body.append(p.getMessageBody());
                 }
                 String msg=body.toString();
-                if(!msg.matches("(?is).*(واریز|برداشت|افزایش|کاهش|بستانکار|بدهکار|انتقال|خرید|دریافت|پرداخت|ریال|تومان|موجودی|مانده|کارمزد|وصول|برگشت وجه).*") || msg.length()>4096 || msg.matches("(?is).*(رمز|پویا|کد.?ورود|تایید|تأیید|OTP|CVV|password|verification|فعال.?سازی|یکبار).*") ||
-                   !msg.matches("(?s).*[0-9۰-۹٠-٩].*"))return;
+                if(msg.length()>4096)return;
+                String normalized=msg.replace('ي','ی').replace('ك','ک').replace('−','-')
+                    .replaceAll("[\\u200c\\u200e\\u200f]"," ").replaceAll("[\\u202a-\\u202e\\u2066-\\u2069\\u200b\\u0640\\u064b-\\u065f]","");
+                StringBuilder digits=new StringBuilder();
+                for(char ch:normalized.toCharArray())digits.append(Character.isDigit(ch)?Character.forDigit(Character.digit(ch,10),10):ch);
+                normalized=digits.toString();
+                if(BLOCK.matcher(normalized).find() || !EVENT.matcher(normalized).find() || !NUMBER.matcher(normalized).find())return;
                 JSONArray q=queue(c,k);
                 if(q.length()>=300){alert(c,k,"","صندوق پر است؛ پیام جدید ذخیره نشد. دستی بررسی کنید.");return;}
                 MessageDigest digest=MessageDigest.getInstance("SHA-256");
@@ -86,7 +94,7 @@ public class BankReceiver extends BroadcastReceiver {
                 for(int i=0;i<q.length();i++)if(q.getJSONObject(i).getString("id").equals(id))return;
                 q.put(new JSONObject().put("id",id).put("sender",from).put("body",msg).put("at",System.currentTimeMillis()));
                 write(c,k,q);
-                String preview=BankAlerts.preview(msg,BankPlugin.prefs(c));
+                String preview=BankAlerts.preview(normalized,BankPlugin.prefs(c));
                 if(preview!=null)alert(c,k,id,preview);
             } catch(Exception e){alert(c,k,"","خطای دریافت؛ پیام بانک را دستی بررسی کنید.");}
         }

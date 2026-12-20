@@ -94,8 +94,11 @@ function config(){
  const x=p;
  view('افزونه‌ها','<b>'+title+'</b>'+btn('toggle',x.on?'روشن • خاموش کردن':'خاموش • فعال‌سازی','blue')+
  '<small>پیامک مدرک قطعی پرداخت نیست. پیش از تحویل کالا، حساب بانک را بررسی کنید. هیچ سندی خودکار ثبت نمی‌شود.</small>'+
- (!x.on?'':btn('list','صندوق تراکنش‌ها · '+fa(pending().length))+
- btn('rules','بانک‌ها و آموزش قالب')+(N?btn('sms',x.auto?'توقف دریافت پیامک':'اجازهٔ دریافت پیامک جدید')+btn('alerts','اعلان‌ها و یادآوری'):'')+
+ (!x.on?'':'<div class="tile"><b>راه‌اندازی دستیار بانکی</b><small>۱. بانک و فرستنده را انتخاب کنید.<br>۲. '+(N?'برای پیامک‌های جدید مجوز بدهید.':'پیامک را دستی وارد کنید.')+'<br>۳. در اولین پیام، حساب را انتخاب و مبلغ را کنترل کنید.</small>'+
+ btn('rules',x.rules.some(r=>r.active)?'مدیریت بانک‌های فعال':'۱. انتخاب اولین بانک','blue')+
+ (N?btn('sms',x.auto?'دریافت روشن است • توقف':'۲. اجازه دریافت پیامک جدید'):'')+
+ btn('demo','تمرین با پیام ساختگی، بدون ثبت')+'</div>'+btn('list','صندوق تراکنش‌ها · '+fa(pending().length))+
+ btn('manual','ورود دستی پیامک')+(N?btn('alerts','اعلان‌ها و یادآوری'):'')+
  btn('sync','اتصال به مکمل اندروید'+(x.error?' • اتصال ناموفق':''))+btn('forget','پاک کردن الگوهای یادگرفته‌شده')+
  (x.rejected?.length?'<small>'+fa(x.rejected.length)+' پیام قابل تحلیل نبود. پیام‌های بانک را دستی بررسی کنید.</small>':'')),async a=>{
  if(a==='toggle'){
@@ -105,7 +108,9 @@ function config(){
  if(!await kvGet(k)){await kvSet(k,snapshot);if(await kvGet(k)!==snapshot)throw Error()}
  }else if(N)await N.select({profile:''});
  x.on=!x.on;if(!x.on){x.auto=false;x.sync=false}
- }else if(a==='rules')return rules();
+ }else if(a==='demo')return demo();
+ else if(a==='manual')return manual();
+ else if(a==='rules')return rules();
  else if(a==='list')return list();
  else if(a==='alerts')return alerts();
  else if(a==='sync')return sync();
@@ -122,21 +127,41 @@ function alerts(){
  view('اعلان‌ها',pick('mode','نوع اعلان',[['all','همه'],['in','واریز'],['out','برداشت'],['min','بیشتر از حد'],['mute','بی‌صدا و بدون اعلان']],p.mode)+input('min','حد به '+C.unitName(),C.fmtInput(p.min||0))+tick('hide','مخفی کردن روی قفل',p.hide)+input('time','یادآوری روزانه، خالی برای لغو',p.reminder,'time')+btn('save','ذخیره','blue')+back(),async a=>{
  if(a==='save'){Object.assign(p,{mode:val('mode'),hide:yes('hide'),min:C.parseMoney(val('min')),reminder:val('time')});await persist();await select(p)}config()});
 }
+function demo(){
+ const examples=['بلو\nواریز پول\n۱۲۰٬۰۰۰ ریال به حساب شما نشست\nموجودی: ۵۰۰٬۰۰۰ ریال','10.12345.1\n-250,000\n09/22 18:55\nمانده:750,000','بانک ملی\nشناسه تایید برداشت از حساب\nمبلغ: ۹۰۰٬۰۰۰ ریال','واریز انجام نشد\nمبلغ: ۱۲۰۰۰ ریال'];
+ const cards=examples.map((body,i)=>{
+ const e=B.parse(body);
+ return '<div class="tile"><small style="white-space:pre-line">'+esc(body)+'</small>'+(e?'<b class="'+(e.dir==='in'?'pos':'neg')+'">'+(e.dir==='in'?'واریز':'برداشت')+' • '+(e.amount?price(e.amount):fa(C.group(e.rawAmount))+' • واحد لازم است')+'</b>':'<b>حذف از تحلیل • تراکنش قطعی نیست</b>')+'</div>';
+ });
+ view('تمرین بدون ثبت','نمونه‌های ساختگی وارد صندوق نمی‌شوند.'+cards.join('')+back(),config);
+}
 function rules(){
  view('بانک‌ها',p.rules.map((r,i)=>btn(String(i),r.bank+' · '+r.sender+(r.active?' ✓':' ×'))).join('')+
- input('bank','نام بانک')+input('sender','شناسه دقیق فرستنده')+input('sample','نمونه بدون اطلاعات حساس')+input('anchor','نشانه ثابت قالب')+input('label','واژه پیش از مبلغ')+pick('dir','جهت در صورت نامشخص بودن',[['','سؤال شود'],['in','واریز'],['out','برداشت']])+pick('unit','واحد قالب',[['','سؤال شود'],['rial','ریال'],['toman','تومان']])+btn('save','بررسی و افزودن','blue')+back(),async a=>{
+ pick('preset','بانک',[['','انتخاب کنید'],...B.bankList.map(n=>[n,n]),['custom','بانک دیگر']])+'<div hidden id="b_custom">'+input('bank','نام بانک')+'</div>'+
+ input('sender','شماره یا نام دقیق فرستنده در پیامک')+'<small>مثلاً ResalatBank • انتخاب بانک به‌تنهایی فرستنده را تأیید نمی‌کند.</small>'+
+ pick('unit','اگر در متن واحد نوشته نشده بود',[['','هر بار بپرس'],['rial','ریال'],['toman','تومان']])+
+ pick('preferred','پیشنهاد حساب در اولین بررسی',accounts())+
+ '<details><summary>تنظیمات پیشرفته و آزمایش قالب</summary><textarea class="inp" id="b_sample" placeholder="نمونه بدون اطلاعات حساس"></textarea>'+input('anchor','نشانه ثابت قالب')+input('label','واژه پیش از مبلغ')+pick('dir','جهت در صورت نامشخص بودن',[['','سؤال شود'],['in','واریز'],['out','برداشت']])+'</details>'+btn('save','ذخیره بانک','blue')+back(),async a=>{
  if(a==='back')return config();
  if(a==='save'){
  const r={active:true};for(const k of ['bank','sender','anchor','label','dir','unit'])r[k]=B.norm(val(k)).trim();
+ if(val('preset')!=='custom')r.bank=val('preset');
+ r.preferred=+val('preferred');
+ if(r.dir&&!r.anchor)return toast('برای جهت ثابت، نشانه اختصاصی قالب لازم است.');
  if(!r.bank||!r.sender||/مانده|موجودی|پیگیری|حساب/.test(r.label))return toast('فرستنده، نام و برچسب را بررسی کنید.');
  if(val('sample')){
  const e=B.parse(val('sample'),r.sender,Date.now(),[r]);
  if(!e||!B.norm(val('sample')).includes(r.anchor))return toast('نمونه قابل تشخیص نیست.');
  if(!await confirmBox('نتیجه نمونه '+price(e.amount)+' • '+(e.dir==='in'?'واریز':e.dir?'برداشت':'جهت نامشخص'),'ذخیره قالب'))return;
  }
+ if(p.rules.some(o=>o.active&&o.sender===r.sender&&o.bank!==r.bank))return toast('فرستنده برای بانک دیگری فعال است.');
+ p.rules=p.rules.filter(o=>o.sender!==r.sender||o.anchor!==r.anchor);
  p.rules.unshift(r);
  }else p.rules[a].active=!p.rules[a].active;
- await persist();await select(p);rules()});
+ await persist();await select(p);if(a==='save')config();else rules()});
+ q('preset').onchange=()=>{q('custom').hidden=val('preset')!=='custom';
+ const hints={'رسالت':'ResalatBank','ملی':'Bank Melli'};
+ q('sender').placeholder=hints[val('preset')]||'از مشخصات پیامک بانک بردارید'};
 }
 async function sync(){
  const x=p,secret=x.secret||BankSync.random(),url=x.url||'';
@@ -181,16 +206,17 @@ function manual(){
  view('تحلیل روی دستگاه','<textarea class="inp" rows="5" id="b_msg" placeholder="پیامک بانکی را اینجا بچسبانید"></textarea>'+pick('sender','قالب',[['','تشخیص خودکار'],...p.rules.filter(r=>r.active).map(r=>[r.sender,r.bank+' '+r.sender])])+btn('parse','تحلیل','blue')+back(),async a=>{
  if(a==='back')return list();
  const e=B.parse(val('msg'),val('sender'),Date.now(),p.rules.filter(r=>r.active));q('msg').value='';
- if(!e)return toast('پیام نامعتبر یا حساس است. ذخیره نشد.',true);
+ if(!e)return toast('پیام حساس، ناموفق یا فاقد تراکنش قابل تشخیص است. ذخیره نشد.',true);
  e.id=uid();await add(p,e);review(e);
  });
 }
 const accounts=()=>[['','انتخاب حساب'],...B.banks(S).map(a=>[a.id,a.name])];
 function review(e,edit=false){
- if(!edit&&e.amount&&e.dir&&bank(e.acct)&&C.validIso(e.date))return choose(e);
- view('کنترل اطلاعات',summary(e)+(!B.banks(S).length?'<b>اول در حسابداری حساب بانکی اضافه کنید.</b>':'')+
- input('bank','بانک',e.bank)+pick('acct','اتصال به حساب',accounts(),e.acct)+
- (e.account?tick('remember','برای همین شناسه به خاطر بسپار',!!p.map[B.key(e)]):'')+
+ if(!edit&&(e.checked||e.reviewRequired===false)&&e.amount&&e.dir&&bank(e.acct)&&C.validIso(e.date))return choose(e);
+ const preferred=p.rules.find(r=>r.active&&r.sender===e.sender&&r.bank===e.bank)?.preferred;
+ view('کنترل اطلاعات',summary(e)+'<small>نیازمند بررسی • '+(e.receivedTime?'تاریخ یا ساعت از زمان دریافت تکمیل شده است. ':'')+'حساب و مبلغ را با گردش واقعی تطبیق دهید.</small>'+(!B.banks(S).length?'<b>اول در حسابداری حساب بانکی اضافه کنید.</b>':'')+
+ input('bank','بانک',e.bank)+pick('acct','اتصال به حساب',accounts(),e.acct||preferred)+
+ (e.account&&!/[•*Xx]/.test(e.account)?tick('remember','برای همین شناسه به خاطر بسپار',!!p.map[B.key(e)]):'')+
  '<div class="grid">'+input('amount','مبلغ',e.amount?C.fmtInput(e.amount):e.rawAmount||'')+pick('unit','واحد',[['','تعیین کنید'],['rial','ریال'],['toman','تومان']],e.amount?C.unit:'')+
  pick('dir','نوع',[['','انتخاب'],['in','واریز'],['out','برداشت']],e.dir)+input('time','ساعت',e.time,'time')+'</div>'+input('date','تاریخ شمسی',C.validIso(e.date)?C.isoToJalali(e.date):'')+
  (e.balance!=null?tick('balance','تأیید مانده بانک '+price(e.balance),e.balanceVerified):'')+btn('ok','تأیید اطلاعات و ادامه','blue')+btn('ignore','نادیده گرفتن')+back(),async a=>{
@@ -198,7 +224,7 @@ function review(e,edit=false){
  const str=C.toEn(val('amount')).replace(/[٬،, ]/g,'');
  const amount=B.money(Number(str),val('unit')),date=C.jalaliToIso(val('date'));
  if(!val('unit')||!/^\d+(?:\.\d)?$/.test(str)||!amount||!val('dir')||!date||!val('time')||!bank(+val('acct')))return toast('مبلغ، واحد، جهت، تاریخ، ساعت و حساب لازم است.',true);
- Object.assign(e,{bank:val('bank')||bank(+val('acct')),amount,dir:val('dir'),date,time:val('time'),acct:+val('acct'),balanceVerified:yes('balance')});
+ Object.assign(e,{checked:true,bank:val('bank')||bank(+val('acct')),amount,dir:val('dir'),date,time:val('time'),acct:+val('acct'),balanceVerified:yes('balance')});
  if(e.account){if(yes('remember')){p.map[B.key(e)]=e.acct;for(const o of pending())if(!o.acct&&B.key(o)===B.key(e))o.acct=e.acct}else delete p.map[B.key(e)]}
  await persist();choose(e);
  });
@@ -213,7 +239,7 @@ function choose(e){
  const learned=p.learn.filter(l=>l.acct===e.acct&&l.dir===e.dir&&l.type===e.type);
  const score=k=>learned.filter(l=>l.kind===k).length+(e.kind===k?1000:0);
  const labels={person:e.dir==='in'?'دریافت از شخص':'پرداخت به شخص',invoice:e.dir==='in'?'تسویه فروش':'تسویه خرید',cheque:e.dir==='in'?'وصول چک':'پرداخت چک'};
- view('این مبلغ بابت چیست؟',summary(e)+btn('edit','ویرایش اطلاعات و تأیید مانده')+
+ view('این مبلغ بابت چیست؟',summary(e)+'<small>'+(e.checked?'اطلاعات بررسی شد': 'قالب خوانده شد • وصول را در بانک بررسی کنید')+'</small>'+btn('edit','ویرایش اطلاعات و تأیید مانده')+
  (m.moves.length||m.duplicates.length?'<b>احتمال تکرار وجود دارد. سند قبلی را بررسی کنید.</b>':'')+
  m.moves.slice(0,3).map(x=>suggest('اتصال به '+x.id+' • '+C.fmtDate(x.date)+' '+name(x.personId),{kind:'link',move:x.id})).join('')+
  m.pairs.map(o=>suggest('انتقال احتمالی با '+bank(o.acct),{kind:'internal',pair:o.id,other:o.acct,fee:0})).join('')+

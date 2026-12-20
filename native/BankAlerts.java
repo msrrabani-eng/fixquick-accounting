@@ -44,6 +44,7 @@ public class BankAlerts extends BroadcastReceiver {
             if(m.find())amount=0;
         }
         if(mode.equals("min") && amount<=p.getLong("minimum",0))return null;
+        if(in==out||amount==0)return "پیام بانکی تازه • مبلغ و جهت را بررسی کنید";
         return (in==out?"تراکنش":in?"واریز":"برداشت")+(amount>0?String.format(Locale.US," %,d ریال",amount):"")+" • بررسی کنید";
     }
 }

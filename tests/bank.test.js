@@ -29,3 +29,23 @@ A.equal(C.invoiceInfo(part,part.invoices[0]).remaining,e.amount);
 const paid=B.plan(part,{...f,id:'second',ref:'23456'},{...pay,distinct:true},[]).s;
 A.equal(C.invoiceInfo(paid,paid.invoices[0]).remaining,0);
 console.log('Bank engine verified');
+const received=Date.parse('2026-12-20T14:00:00Z');
+for(const msg of ['واریز انجام نشد','پرداخت ناموفق','درخواست برداشت','شناسه تایید برداشت از حساب','تأیید پرداخت','ورود به همراه بانک','برداشت در انتظار','واریز انجام نگردید','خرید لغو شد','برداشت رمز یکبار مصرف','کد 12345 جهت پرداخت','موجودی','درخواست پایا','واریز در حال پردازش','خرید ناموفق با کارت'])A.equal(B.parse(msg+'\nمبلغ: 12,000 ریال'),null,msg);
+for(const [sign,dir] of [['+','in'],['-','out'],['−','out']]){
+ const msg='10.12345.1\n'+sign+'۱٬۰۰۰٬۰۰۰\n09/22 18:55\nمانده:2,500,000';
+ const x=B.parse(msg,'R',received);
+ A.equal(x.amount,null);A.equal(x.dir,dir);A.equal(x.rawAmount,1000000);A.equal(x.date,'2026-12-13');A.equal(x.account,'حساب 10.12345.1');
+ const y=B.parse(msg,'R',received,[{sender:'R',unit:'rial',bank:'رسالت'}]);
+ A.equal(y.amount,1000000);A.equal(y.balance,2500000);A.ok(y.reviewRequired);
+}
+for(const bank of ['سپه','گردشگری']){
+ const y=B.parse('*بانك '+bank+'*\nکارت\nواريز به: 123.456.789.1\nمبلغ: 8,400,000 ريال\n05/05/09_21:36\nموجودي: 12,000,000 ريال','',received);
+ A.equal(y.bank,bank);A.equal(y.time,'21:36');A.equal(y.date,C.jalaliToIso('1405/05/09'));A.equal(y.amount,8400000);A.equal(y.balance,12000000);A.equal(y.account,'حساب 123.456.789.1');
+}
+const compact=B.parse('بانک ملت\nواریز 1000 ریال\n0922-1835','',received);
+A.equal(compact.time,'18:35');A.equal(compact.date,'2026-12-13');
+for(const [word,dir] of [['به حساب شما نشست','in'],['از حساب شما پرید','out']]){
+ const z=B.parse('بلو\n120,000 ریال '+word+'\nموجودی: 400,000 ریال');
+ A.equal(z.dir,dir);A.equal(z.amount,120000);A.equal(z.balance,400000);
+}
+console.log('Bank format and rejection checks passed');

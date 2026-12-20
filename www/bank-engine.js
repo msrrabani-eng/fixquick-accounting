@@ -3,13 +3,30 @@
 'use strict';
 const C=typeof module==='object'?require('./core'):Core;
 const norm=s=>C.toEn(String(s||'')).replace(/ي/g,'ی').replace(/ك/g,'ک').replace(/[\u200c\u200f\u200e]/g,' ').replace(/﷼/g,'ریال');
-const safe=s=>!/(رمز|پویا|کد\s*(ورود|تایید|تأیید|فعال|امنیت|یکبار)|اعتبارسنجی|otp|pass(word|code)?|cvv|login|verification|https?:|ورود به)/i.test(norm(s));
+const safe=s=>!/(?:رمز|پویا|کد\s*(ورود|تایید|تأیید|فعال|امنیت|یکبار)|اعتبارسنجی|otp|pass(word|code)?|cvv|login|verification|https?:|ورود|ت[اأ]یید|تائید|خوش\s*آمد|درخواست|ناموفق|نا\s*موفق|انجام\s*نشد|نشد|نگردید|نشده|عدم\s*(پرداخت|واریز|برداشت|موفقیت)|لغو|ابطال|خطا|موفق\s*نبود|در\s*(انتظار|حال\s*پردازش)|وارد\s*کنید|وارد\s*نمایید|اعتبار\s*کد|کد\s*[:：]?\s*[0-9]{4,8}(?:\D|$)|فعال\s*سازی|یک\s*بار\s*مصرف|سررسید|مسدود|غیرمجاز|تبلیغ|کافی\s*نیست|واریز\s*کنید|پرداخت\s*کنید|خواهد\s*شد|انجام\s*نپذیرفت)/i.test(norm(s).replace(/[\u202a-\u202e\u2066-\u2069\u200b\u0640\u064b-\u065f]/g,''));
+const bankList=[...new Set([...C.BANKS,'بلو','ویپاد','بانکینو','مشترک ایران و ونزوئلا'])].sort((a,b)=>a.localeCompare(b,'fa'));
+function stamp(s,at){
+ const today=C.todayISO(new Date(at)),jy=Number(C.toEn(C.isoToJalali(today)).split('/')[0]);
+ const compact=s.match(/(?:^|\s)(0[1-9]|1[0-2])([0-3]\d)-([01]\d|2[0-3])([0-5]\d)(?=\s|$)/);
+ const t=s.match(/(?:^|[^\d])([01]?\d|2[0-3]):([0-5]\d)(?!\d)/);
+ const time=t?t[1].padStart(2,'0')+':'+t[2]:compact?compact[3]+':'+compact[4]:new Date(at).toTimeString().slice(0,5);
+ const full=s.match(/(?:^|[^\d.])((?:1[34]|20)\d\d)[./-](\d{1,2})[./-](\d{1,2})(?![\d.])/);
+ const short=s.match(/(?:^|\s)(?:(\d{2})\/)?(\d{1,2})\/(\d{1,2})(?=[_\s]|$)/);
+ let date=today;
+ if(full)date=full[1].startsWith('20')?full.slice(1).map(x=>x.padStart(2,'0')).join('-'):C.jalaliToIso(full.slice(1).join('/'));
+ else if(short||compact){
+  const md=short?short[2]+'/'+short[3]:compact[1]+'/'+compact[2];
+  const years=short?.[1]?[1300+Number(short[1]),1400+Number(short[1])]:[jy-1,jy,jy+1];
+  date=years.map(y=>C.jalaliToIso(y+'/'+md)).filter(Boolean).sort((a,b)=>Math.abs(Date.parse(a)-at)-Math.abs(Date.parse(b)-at))[0];
+ }
+ return {date:date&&C.validIso(date)?date:'',time,receivedTime:!full||!t};
+}
 const number='[0-9]+(?:[٬،,.٫ \u00a0][0-9]{3})*';
 const integer=s=>Number(s.replace(/[^0-9]/g,''));
 const money=(n,u)=>{const a=n*(u==='toman'?10:1);return Number.isSafeInteger(a)&&a>=0&&a<=9e12?a:null};
 const unit=s=>/تومان|تومن/.test(s)?'toman':/ریال/.test(s)?'rial':'';
-const incoming='واریز|بستانکار|افزایش|دریافت|برگشت وجه|وصول';
-const outgoing='برداشت|بدهکار|کاهش|خرید|پرداخت|کارمزد';
+const incoming='واریز|بستانکار|افزایش|دریافت|برگشت وجه|وصول|به حساب شما نشست';
+const outgoing='برداشت|بدهکار|کاهش|خرید|پرداخت|کارمزد|از حساب شما پرید';
 const balance='مانده|موجودی|باقیمانده';
 const literal=s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
 function readAfter(s,label){
@@ -19,12 +36,14 @@ function readAfter(s,label){
  return {n:integer(all[0][1]),u:unit(all[0][2]||'')};
 }
 function parse(body,sender='',at=Date.now(),rules=[]){
- const s=norm(body).trim();
- if(!safe(s)||!s||s.length>4096)return null;
- const rule=rules.find(r=>r.sender===sender && (!r.anchor||s.includes(r.anchor)))||{};
- const bank=rule.bank||[...C.BANKS,'بلو'].sort((a,b)=>b.length-a.length).find(b=>s.includes('بانک '+b)||s.startsWith(b+'\n')||s.startsWith(b+' '))||'';
+ const s=norm(body).trim().replace(/−/g,"-");
+ if(!s||s.length>4096||!safe(s))return null;
+ const eligible=rules.filter(r=>r.sender===sender);
+ const rule=eligible.find(r=>r.anchor&&s.includes(r.anchor))||eligible.find(r=>!r.anchor)||{};
+ const bank=rule.bank||bankList.slice().sort((a,b)=>b.length-a.length).find(b=>s.startsWith('بانک '+b)||s.startsWith('*بانک '+b)||s.startsWith(b+'\n')||s.startsWith(b+' '))||'';
  const bi=readAfter(s,balance);
  const main=s.split(new RegExp(balance))[0];
+ if(!main.trim())return null;
  const plus=new RegExp(incoming+'|(?:^|\\s)\\+\\s*\\d').test(main);
  const minus=new RegExp(outgoing+'|(?:^|\\s)-\\s*\\d').test(main);
  const dir=plus!==minus?(plus?'in':'out'):plus?'':rule.dir||'';
@@ -35,18 +54,19 @@ function parse(body,sender='',at=Date.now(),rules=[]){
  let v=tagged||explicit||byDir;
  if(!v&&vals.length===1)v={n:integer(vals[0][1]),u:unit(vals[0][2])};
  if(vals.length>1&&!tagged&&!explicit || v&&vals.length===1&&v.n!==integer(vals[0][1]) || /\d\s*(میلیون|هزار|میلیارد)/.test(main))v=null;
- if(!v&&!plus&&!minus&&!tagged)return null;
+ if(!plus&&!minus&&!tagged&&!/(انتقال|پایا|ساتنا)/.test(main))return null;
+ if(!v&&!vals.length&&!/مبلغ/.test(main)&&!bi)return null;
+ if(vals.length>1||/[\d][,.٬،٫]\d{1,2}(?!\d)/.test(main.replace(/(?:^|\s)\d+(?:\.\d+){2,}(?=\s|$)/g,' '))&& !explicit && !vals.length)v=null;
  const u=v?.u||rule.unit||'';
  const acc=(s.match(/(?:شماره\s*)?(حساب|کارت|سپرده|شبا)\s*(?:شماره)?\s*[:：#]?\s*((?:IR)?[\d*Xx][\d*Xx.\-]{2,30})/i)||[]);
  const ref=(s.match(/(?:پیگیری|رهگیری|مرجع|شناسه تراکنش)\s*[:#-]?\s*([a-z0-9-]{3,32})/i)||[])[1]||'';
- const ds=(s.match(/\b((?:1[34]|20)\d\d[./-]\d{1,2}[./-]\d{1,2})\b/)||[])[1];
- const t=(s.match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/)||[]);
- const received=new Date(at),date=ds?(ds.startsWith('20')?ds.split(/[./-]/).map(x=>x.padStart(2,'0')).join('-'):C.jalaliToIso(ds)):C.todayISO(received);
- const time=t[1]?t[1].padStart(2,'0')+':'+t[2]:received.toTimeString().slice(0,5);
+ const {date,time,receivedTime}=stamp(s,at);
  const type=(s.match(/کارت\s*به\s*کارت|پایا|ساتنا|پل\b|کارمزد|خرید|قسط|اجاره|چک|انتقال|برگشت وجه/)||[])[0]||'';
- const account=acc[2]?acc[1]+' '+acc[2]:'';
- return {sender,at,bank,dir,type,date:date||'',time,receivedTime:!ds||!t[1],ref,account,rawAmount:v?.n||null,unit:u,
- amount:v&&u?money(v.n,u):null,balance:bi&&bi.u?money(bi.n,bi.u):null};
+ const dotted=s.match(/(?:^|\n|(?:واریز به|برداشت از)\s*[:：]?)\s*(\d{1,8}(?:\.\d{1,18}){2,4})(?=\s|$)/);
+ const account=acc[2]?acc[1]+' '+acc[2]:dotted?'حساب '+dotted[1]:'';
+ const reviewRequired=receivedTime||!account||!bank||!dir||!u||!v?.u||!v?.n||!!rule.label||!!rule.dir||/[Xx*]/.test(account);
+ return {sender,at,bank,dir,type,date:date||'',time,receivedTime,reviewRequired,ref,account,rawAmount:v?.n||null,unit:u,
+ amount:v&&u?money(v.n,u):null,balance:bi&&(bi.u||rule.unit)?money(bi.n,bi.u||rule.unit):null};
 }
 const key=e=>JSON.stringify([e.sender,e.bank,e.account]);
 const cash=(e)=>e.dir==='in'?e.amount:-e.amount;
@@ -127,6 +147,6 @@ function differences(s,items){
  for(const x of items.filter(x=>!x.ignored&&x.acct&&x.balance!=null&&x.balanceVerified&&C.validIso(x.date)).sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time)||a.at-b.at))latest.set(x.acct,x);
  return Array.from(latest.values(),e=>({e,book:amounts[e.acct],delta:amounts[e.acct]-e.balance})).filter(x=>Number.isFinite(x.delta));
 }
-const api={parse,norm,safe,integer,money,key,matches,plan,choices,kinds,banks,open,differences,cash};
+const api={bankList,parse,norm,safe,integer,money,key,matches,plan,choices,kinds,banks,open,differences,cash};
 if(typeof module==='object')module.exports=api;else root.BankEngine=api;
 })(globalThis);
