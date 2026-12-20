@@ -329,6 +329,11 @@
     let kind = d.kind, type = d.type || 'manual';
     if (type === 'receipt') kind = 'credit'; else if (type === 'payment') kind = 'debit';
     if (kind !== 'debit' && kind !== 'credit') return err('نوع تراکنش نامعتبر است.');
+    if(d.ref&&['receipt','payment'].includes(type)){
+      const i=byId(st.invoices,d.ref);
+      if(!i||i.personId!==d.personId||PAY_KIND[i.type]!==kind)return err('طرف حساب یا جهت با فاکتور سازگار نیست.');
+      if(d.amount>Core.invoiceInfo(st,i).remaining)return err('مبلغ از مانده بیشتر است. مازاد را جداگانه به عنوان اعتبار شخص ثبت کنید.');
+    }
     const pay = type === 'receipt' || type === 'payment', A = pay ? acctFor(st, d.acct, d.method) : null;
     const t = { id: nid(st), personId: d.personId, kind, amount: d.amount, type, desc: String(d.desc || '').trim(), date: d.date, ref: d.ref || null, group: null, method: pay ? methodOf(A) : null };
     // Manual person balances are not automatically profit/loss. Existing historic tx retain their original journal treatment.
@@ -343,6 +348,10 @@
     if (t.type === 'chq') return err('این ردیف مربوط به چک است؛ از بخش چک‌ها تغییرش دهید.');
     if (!(d.amount > 0) || !Number.isInteger(d.amount) || d.amount > MAX_MONEY) return err('مبلغ نامعتبر است.');
     const de = checkDate(d.date); if (de) return err(de);
+    if(t.ref&&['receipt','payment'].includes(t.type)){
+      const i=byId(st.invoices,t.ref);
+      if(!i||i.personId!==t.personId||d.amount>Core.invoiceInfo(st,i).remaining+t.amount)return err('مبلغ یا طرف حساب با فاکتور مرتبط سازگار نیست.');
+    }
     t.amount = d.amount; t.date = d.date; t.desc = String(d.desc || '').trim();
     if (t.type === 'manual' || t.type === 'opening') { if (d.kind === 'debit' || d.kind === 'credit') t.kind = d.kind; }
     if ((t.type === 'receipt' || t.type === 'payment') && (d.acct != null || METHODS[d.method])) { const A = acctFor(st, d.acct != null ? d.acct : null, d.acct != null ? null : d.method); t.acct = A.id; t.method = methodOf(A); }
@@ -1401,11 +1410,11 @@
   Core.invoiceTotals = function (inv) {
     const lines = inv.items.map(l => ({ productId: l.productId, qty: l.qty, price: l.price, note: l.note || '', gross: Math.round(l.qty * l.price) }));
     const sub = lines.reduce((s, l) => s + l.gross, 0);
-    const discount = Math.min(inv.discount || 0, sub);
-    let left = discount;
+    const discount = Math.max(0,Math.min(inv.discount || 0, sub));
+    let left = discount, remainingGross = sub;
     lines.forEach((l, i) => { // proportional discount allocation, remainder on last line
       const share = i === lines.length - 1 ? left : (sub ? Math.round(discount * l.gross / sub) : 0);
-      l.discount = Math.min(share, l.gross); left -= l.discount; l.net = l.gross - l.discount;
+      remainingGross -= l.gross; l.discount = Math.max(left - remainingGross,Math.min(left,share,l.gross)); left -= l.discount; l.net = l.gross - l.discount;
     });
     const vatRate = Math.max(0, Number(inv.vatRate) || 0), vat = Math.round((sub - discount) * vatRate / 100);
     return { sub, discount, vatRate, vat, total: sub - discount + vat, lines };
@@ -1449,7 +1458,7 @@
     const S = {}; const get = id => S[id] || (S[id] = { stock: 0, avg: 0 });
     const cogs = {}, adjEffect = {}, errors = [], snCost = new Map();
     const from = (st.settings && st.settings.serialCostFrom) || '', serialP = serialSet(st);
-    const ev = stockEvents(st);
+    const ev = stockEvents(st), soldCosts=new Map(), returns=returnsIndex(st);
     // numbered units of a serial product: s.units = Map(serial → unit cost, null before the cut-over date)
     const unitsOf = s => s.units || (s.units = new Map());
     const trim = s => { const u = unitsOf(s), max = Math.max(0, Math.floor(s.stock + 1e-9)); while (u.size > max) u.delete(u.keys().next().value); };
@@ -1467,9 +1476,9 @@
     };
     for (const e of ev) {
       if (e.inv) {
-        const inv = e.inv, tot = Core.invoiceTotals(inv); let c = 0;
+        const inv = e.inv, tot = Core.invoiceTotals(inv); let c = 0, lineNo=-1;
         for (const l of tot.lines) {
-          const s = get(l.productId), isSer = serialP.has(l.productId), sers = isSer ? sersOf(l.note) : [];
+          lineNo++; const s = get(l.productId), isSer = serialP.has(l.productId), sers = isSer ? sersOf(l.note) : [];
           if (isSer && inv.date >= from && s.stock >= -1e-9) {
             toSpec(s); const u = unitsOf(s); let unitCost = 0;
             if (inv.type === 'purchase') {
@@ -1503,11 +1512,16 @@
             if (hook) hook({ date: inv.date, productId: l.productId, delta: l.qty, stock: s.stock, avg: s.avg, cost: l.net / l.qty, label: 'خرید - فاکتور ' + inv.no, invoiceId: inv.id, type: inv.type, unit: l.net / l.qty });
           } else if (inv.type === 'sale') {
             if (s.stock < l.qty - 1e-9) errors.push({ invoiceId: inv.id, productId: l.productId, need: l.qty, have: s.stock });
-            c += Math.round(l.qty * s.avg); s.stock = r3(s.stock - l.qty);
+            soldCosts.set(inv.id+':'+lineNo,s.avg); c += Math.round(l.qty * s.avg); s.stock = r3(s.stock - l.qty);
             if (hook) hook({ date: inv.date, productId: l.productId, delta: -l.qty, stock: s.stock, avg: s.avg, cost: s.avg, label: 'فروش - فاکتور ' + inv.no, invoiceId: inv.id, type: inv.type, unit: l.net / l.qty });
           } else if (inv.type === 'sale_return') {
-            c -= Math.round(l.qty * s.avg); s.stock = r3(s.stock + l.qty);
-            if (hook) hook({ date: inv.date, productId: l.productId, delta: l.qty, stock: s.stock, avg: s.avg, cost: s.avg, label: 'برگشت از فروش - فاکتور ' + inv.no, invoiceId: inv.id, type: inv.type, unit: l.net / l.qty });
+            const origins=returns.byReturn.get(inv.id)?.filter(x=>x.row===lineNo)||[];
+            const exact=origins.length&&!returns.invalid.includes(inv.id)&&(inv.origins||inv.date>(st.settings?.legacyCostThrough??(Core.closedTo(st)||"")));
+            const cost=exact?origins.reduce((sum,x)=>sum+x.qty*(soldCosts.get(x.sale+':'+x.line)??s.avg),0):l.qty*s.avg;
+            c-=Math.round(cost);
+            const value=Math.max(0,s.stock)*s.avg+cost;
+            s.stock=r3(s.stock+l.qty);if(s.stock>0)s.avg=value/s.stock;
+            if (hook) hook({ date: inv.date, productId: l.productId, delta: l.qty, stock: s.stock, avg: s.avg, cost: cost/l.qty, label: 'برگشت از فروش - فاکتور ' + inv.no, invoiceId: inv.id, type: inv.type, unit: l.net / l.qty });
           } else if (inv.type === 'purchase_return') {
             if (s.stock < l.qty - 1e-9) errors.push({ invoiceId: inv.id, productId: l.productId, need: l.qty, have: s.stock });
             c += Math.round(l.qty * s.avg) - l.net; s.stock = r3(s.stock - l.qty);
@@ -1734,6 +1748,80 @@
 
   Core.nextInvoiceNo = function (st, type) { let m = 0; st.invoices.forEach(i => { if (type && i.type !== type) return; const n = parseInt(Core.toEn(i.no), 10); if (n > m) m = n; }); return String(m + 1); };
 
+  // Match each returned unit once. New returns retain their source line even after a backdated sale.
+  const returnsIndex = memo(st => {
+    const pool=new Map(), byReturn=new Map(), bySale=new Map(), invalid=[];
+    for(const {inv:i} of stockEvents(st)){
+      if(!i||!['sale','sale_return'].includes(i.type))continue;
+      const t=Core.invoiceTotals(i), links=[];
+      let gross=0,allocated=0;
+      for(const [row,l] of t.lines.entries()){
+        const key=i.personId+':'+l.productId;
+        if(!pool.has(key))pool.set(key,[]);
+        const lots=pool.get(key), sns=Core.serialRequired(st,byId(st.products,l.productId))?Core.extractSerials(l.note):[];
+        if(i.type==='sale'){
+          lots.push({id:i.id,row,qty:l.qty,price:l.price,sns:new Set(sns)});
+          continue;
+        }
+        let left=l.qty;
+        const pinned=i.origins?.filter(x=>x.row===row);
+        const choices=pinned?pinned.map(x=>[lots.find(y=>y.id===x.sale&&y.row===x.line),x.qty]):
+          lots.slice().reverse().sort((a,b)=>Number(b.price===l.price)-Number(a.price===l.price)).map(z=>[z,z.qty]);
+        const needed=new Set(sns);
+        for(const [lot,limit] of choices){
+          if(!lot||lot.qty<=0||!left)continue;
+          const hits=[...needed].filter(sn=>lot.sns.has(sn));
+          const take=Math.min(left,lot.qty,limit,sns.length?hits.length:Infinity);
+          if(!(take>0))continue;
+          for(const sn of hits.slice(0,take)){needed.delete(sn);lot.sns.delete(sn)}
+          lot.qty=r3(lot.qty-take);left=r3(left-take);
+          gross+=l.net*take/l.qty;
+          const cumulative=Math.round(t.total*gross/(t.sub-t.discount||1));
+          const link={sale:lot.id,line:lot.row,row,qty:take,ret:i.id,value:cumulative-allocated};
+          allocated=cumulative;links.push(link);
+          if(!bySale.has(lot.id))bySale.set(lot.id,[]);
+          bySale.get(lot.id).push(link);
+        }
+        if(left>0||needed.size)invalid.push(i.id);
+      }
+      if(i.type==='sale_return')byReturn.set(i.id,links);
+    }
+    return {byReturn,bySale,invalid};
+  });
+  Core.returnLinks=returnsIndex;
+  Core.returnPreview=(st,d,id)=>{
+    const preview={...d,id:id||st.seq};
+    if(!pinReturn(st,preview,id))return [];
+    return preview.origins.map(l=>({no:byId(st.invoices,l.sale).no,qty:l.qty,product:byId(st.products,d.items[l.row].productId).name}));
+  };
+  function pinReturn(st,inv,edit){
+    const trial={...st,invoices:edit?st.invoices.map(i=>i.id===inv.id?inv:i):st.invoices.concat(inv)};
+    delete inv.origins;
+    const match=returnsIndex(trial),previous=returnsIndex(st);
+    if(match.invalid.includes(inv.id)||match.invalid.some(id=>!previous.invalid.includes(id)))return false;
+    inv.origins=match.byReturn.get(inv.id).map(({sale,line,row,qty})=>({sale,line,row,qty}));
+    return true;
+  }
+  function offsetFor(st,i){
+    if(i.type!=='sale'&&i.type!=='sale_return')return 0;
+    const index=returnsIndex(st);
+    const seeds=index.byReturn.get(i.id)||index.bySale.get(i.id);
+    if(!seeds?.length)return 0;
+    const left=new Map(),used=new Map(),connected=new Set();
+    function visit(id){
+      if(left.has(id))return;
+      const doc=byId(st.invoices,id);
+      const paid=(txByRef(st).get(id)||[]).reduce((a,t)=>a+(t.type==='invoice'?0:t.kind===PAY_KIND[doc.type]?t.amount:-t.amount),0);
+      left.set(id,Math.max(0,Core.invoiceTotals(doc).total-paid-(doc.trade87?.offset||0)));
+      for(const l of index.byReturn.get(id)||index.bySale.get(id)||[]){connected.add(l);visit(l.sale);visit(l.ret)}
+    }
+    visit(i.id);
+    for(const l of [...connected].sort((a,b)=>a.ret-b.ret||a.row-b.row||a.sale-b.sale||a.line-b.line)){
+      const sum=Math.min(l.value,left.get(l.sale),left.get(l.ret));
+      for(const id of [l.sale,l.ret]){left.set(id,left.get(id)-sum);used.set(id,(used.get(id)||0)+sum)}
+    }
+    return used.get(i.id)||0;
+  }
   Core.addInvoice = function (st, d) {
     if (!INV_KIND[d.type]) return err('نوع فاکتور نامعتبر است.');
     if (!byId(st.people, d.personId)) return err('شخص را انتخاب کنید.');
@@ -1764,6 +1852,7 @@
     if (discount > tot.sub) return err('تخفیف از جمع فاکتور بیشتر است.');
     const paid = d.paid || 0;
     if (!Number.isInteger(paid) || paid < 0 || paid > tot.total) return err('مبلغ پرداخت/دریافت نباید از جمع فاکتور بیشتر باشد.');
+    if(inv.type==='sale_return'&&!pinReturn(st,inv,false))return err('فروش متناظر کافی نیست. تاریخ و سریال را بررسی کنید.');
     const trial = {...st, invoices:st.invoices.concat(inv)};
     const allowPrior = d.type === 'sale';
     const global = Core.replay(trial).errors;
@@ -1817,6 +1906,8 @@
     const tot = Core.invoiceTotals(inv);
     if (tot.total <= 0 && tot.sub <= 0) return err('جمع فاکتور صفر است.');
     if (discount > tot.sub) return err('تخفیف از جمع فاکتور بیشتر است.');
+    if(old.type==='sale'&&returnsIndex(st).bySale.has(id))return err('این فروش برگشتی دارد. ابتدا برگشتی را بررسی کنید.');
+    if(old.personId!==inv.personId&&!(d.confirmMove&&st.tx.filter(t=>t.ref===id&&t.type!=='invoice').every(t=>t.initPay||/^تسویه همزمان/.test(t.desc||'')))&&st.tx.some(t=>t.ref===id&&t.type!=='invoice'))return err('تغییر شخص پرداخت قبلی را جابه‌جا می‌کند. ابتدا تسویه را اصلاح کنید.');
     const linked = st.tx.filter(t => t.ref === id), main = linked.find(t => t.type === 'invoice');
     if (old.personId !== inv.personId && st.cheques.some(c => c.invoiceId === id || (c.hist || []).some(h => h.invoiceId === id))) return err('فاکتور دارای چک مرتبط است؛ پیش از تغییر شخص، ارتباط چک را اصلاح کنید.');
     const first = linked.find(t => t.type !== 'invoice' && (t.initPay || /^تسویه همزمان/.test(t.desc || '')));
@@ -1824,6 +1915,7 @@
     const otherPaid = linked.filter(t => t !== main && t !== first && (t.type === 'receipt' || t.type === 'payment')).reduce((s, t) => s + t.amount, 0)
       + linked.filter(t => t.type === 'chq').reduce((sum, t) => sum + (t.kind === PAY_KIND[old.type] ? t.amount : -t.amount), 0);
     if (paid + otherPaid > tot.total) return err('جمع پرداخت‌های این فاکتور (' + Core.fmt(paid + otherPaid) + ') از مبلغ جدید فاکتور بیشتر می‌شود.');
+    if(inv.type==='sale_return'&&!pinReturn(st,inv,true))return err('فروش متناظر کافی نیست.');
     const bakInv = st.invoices;
     st.invoices = st.invoices.map(i => i.id === id ? inv : i);
     const rp = Core.replay(st);
@@ -1846,6 +1938,7 @@
   Core.deleteInvoice = function (st, id) {
     const inv = byId(st.invoices, id); if (!inv) return err('فاکتور پیدا نشد.');
     if (st.cheques.some(c => c.invoiceId === id || (c.hist || []).some(h => h.invoiceId === id))) return err('چک به این فاکتور متصل است؛ اول ارتباط چک با فاکتور را اصلاح کنید.');
+    if(inv.type==='sale'&&returnsIndex(st).bySale.has(id))return err('حذف فروش دارای برگشت مجاز نیست. ابتدا سند برگشت را بررسی کنید.');
     const bakInv = st.invoices, bakTx = st.tx;
     st.invoices = st.invoices.filter(i => i.id !== id); st.tx = st.tx.filter(t => t.ref !== id);
     const rp = Core.replay(st);
@@ -1865,7 +1958,11 @@
       for (const h of c.hist || []) if (h.s === 'spent' && h.invoiceId === inv.id && !((c.hist || []).some(x => x.s === 'bounced'))) sum += c.amount;
       return sum;
     }, 0);
-    return Object.assign({ paid, moneyPaid, chequePaid, chequePending, remaining: tot.total - paid }, tot);
+    const offset=offsetFor(st,inv)+(inv.trade87?.offset||0);
+    const links=inv.type==='sale'?returnsIndex(st).bySale.get(inv.id):null;
+    const returned=links?.reduce((sum,x)=>sum+x.qty,0)||0;
+    const returnStatus=returned?(r3(returned)>=r3(inv.items.reduce((s,x)=>s+x.qty,0))?'برگشت کامل':'برگشت جزئی'):'';
+    return Object.assign({paid,moneyPaid,chequePaid,chequePending,offset,returnStatus,remaining:tot.total-paid-offset},tot);
   };
 
   /* ───────────── inventory adjustments ───────────── */
@@ -3285,11 +3382,12 @@
     Core[key]=(st,id,...args)=>byId(st[list],id)?.mix?mixFail():mixRaw[key](st,id,...args);
   }
   Core.editInvoice=(st,id,d)=>{
+    if(byId(st.invoices,id)?.trade87)return err('تغییر یک‌طرفه معاوضه مجاز نیست.');
     const m=(st.combined||[]).find(x=>x.status==='active'&&x.invoiceId===id);
     if(m&&d.personId!==m.personId)return err('فاکتور سند ترکیبی دارد؛ ابتدا سند ترکیبی را ابطال کنید.');
     return mixRaw.editInvoice(st,id,d);
   };
-  Core.deleteInvoice=(st,id)=>(st.combined||[]).some(x=>x.status==='active'&&x.invoiceId===id)?err('ابتدا اسناد ترکیبی این فاکتور را ابطال کنید.'):mixRaw.deleteInvoice(st,id);
+  Core.deleteInvoice=(st,id)=>byId(st.invoices,id)?.trade87?err("حذف یک‌طرفه معاوضه مجاز نیست."):(st.combined||[]).some(x=>x.status==='active'&&x.invoiceId===id)?err('ابتدا اسناد ترکیبی این فاکتور را ابطال کنید.'):mixRaw.deleteInvoice(st,id);
   Core.docsOf=(st,ref)=>{
     const m=ref.tx?Core.combinedForTx(st,byId(st.tx,ref.tx)):ref.chq?byId(st.cheques,ref.chq)?.mix:null;
     if(!m)return mixRaw.docsOf(st,ref);
@@ -3297,5 +3395,32 @@
     const later=mixRaw.docsOf(st,ref),out=first.concat(later);out.assigned=(first.assigned||0)+(later.assigned||0);return out;
   };
 
+  // Trade-in: both invoices post to the same person. Only the difference moves cash.
+  Core.trade87=function(state,d){
+    const s=JSON.parse(JSON.stringify(state)),bid=+d.buy,sid=+d.sell;
+    const incoming=byId(s.products,bid),outgoing=byId(s.products,sid);
+    const sn=Core.toEn(String(d.incoming||'').trim()),out=String(d.outgoing||'');
+    if(!incoming||!outgoing||!Core.serialRequired(s,incoming)||!Core.serialRequired(s,outgoing))return err('دو کالای سریالی را انتخاب کنید.');
+    if(!/^\d{15}$/.test(sn)||!Core.luhnOk(sn)||sn===out)return err('شناسه گوشی دریافتی معتبر نیست.');
+    if(!Core.serialsInStock(s,sid).some(x=>x.serial===out)||Core.serialsInStockAll(s).some(x=>x.serial===sn))return err('وضعیت سریال‌ها با موجودی مطابقت ندارد.');
+    if(![d.cost,d.price].every(n=>Number.isSafeInteger(n)&&n>0))return err('ارزش هر دو دستگاه را وارد کنید.');
+    const diff=d.price-d.cost,offset=Math.min(d.cost,d.price);
+    const pair='معاوضه '+s.seq;
+    const add=(type,productId,price,note)=>Core.addInvoice(s,{type,date:d.date,personId:d.personId,note:pair,items:[{productId,qty:1,price,note}]});
+    const a=add('purchase',bid,d.cost,sn);if(!a.ok)return a;
+    const b=add('sale',sid,d.price,out);if(!b.ok)return b;
+    a.invoice.trade87={peer:b.invoice.id,offset};b.invoice.trade87={peer:a.invoice.id,offset};
+    const target=diff>0?b.invoice:a.invoice;
+    if(diff&&d.method!=='credit'){
+      if(!['cheque','cash'].includes(d.method)||!s.accounts.some(x=>x.id===d.acct))return err('حساب تسویه را مشخص کنید.');
+      if(d.method==='cheque'&&!d.serial)return err('شماره چک را وارد کنید.');
+      const row={amount:Math.abs(diff),date:d.date,personId:d.personId,acct:d.acct};
+      const r=d.method==='cheque'?Core.addCheque(s,{...row,cycle:true,direction:diff>0?'receive':'pay',serial:d.serial,dueDate:d.dueDate,bank:d.bank,invoiceId:target.id,title:pair}):
+        Core.addTx(s,{...row,type:diff>0?'receipt':'payment',ref:target.id,desc:pair});
+      if(!r.ok)return r;
+    }
+    const issues=Core.audit(s);if(issues.length)return err(issues[0]);
+    return ok({state:s,invoice:b.invoice});
+  };
   if (typeof module !== 'undefined' && module.exports) module.exports = Core; else root.Core = Core;
 })(typeof window !== 'undefined' ? window : globalThis);

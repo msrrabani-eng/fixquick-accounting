@@ -206,7 +206,7 @@ async function fyCloseFlow(label) {
   sh.q('#fy-go').onclick = async () => {
     if (!sh.q('#fy-ok').checked) return toast('اول تأیید کنید که اسناد سال کامل است.', true);
     sh.close(); if (!(await backupFirst('بستن سال مالی ' + fa(label), 'قبل از بستن سال، یک پشتیبان بگیرید.', 'ببند'))) return;
-    askPass(async () => { const r = Core.closeYear(S, label, today(), { quick: true }); if (!r.ok) return toast(r.error, true); await save(); alertBox('سال ' + fa(label) + ' بسته شد', esc(fa(r.ids.length) + ' سند ثبت شد (بستن حساب‌های موقت، انتقال سود و زیان، اختتامیه و افتتاحیه). ' + (r.profit < 0 ? 'زیان ' : 'سود ') + fmt(Math.abs(r.profit)) + ' ' + UNIT() + ' به «سود (زیان) انباشته» منتقل شد و اسناد تا ' + fmtDate(Core.closedTo(S)) + ' قفل شدند.')); render(); });
+    askPass(async () => { const r = Core.closeYear(S, label, today(), { quick: true }); if (!r.ok) return toast(r.error, true); if(!(await save()))return; alertBox('سال ' + fa(label) + ' بسته شد', esc(fa(r.ids.length) + ' سند ثبت شد (بستن حساب‌های موقت، انتقال سود و زیان، اختتامیه و افتتاحیه). ' + (r.profit < 0 ? 'زیان ' : 'سود ') + fmt(Math.abs(r.profit)) + ' ' + UNIT() + ' به «سود (زیان) انباشته» منتقل شد و اسناد تا ' + fmtDate(Core.closedTo(S)) + ' قفل شدند.')); render(); });
   };
 }
 function fyEntriesView(label, kind) {

@@ -1,0 +1,48 @@
+.work87{display:grid;gap:12px;padding:4px;line-height:1.75;color:var(--ink);overflow-wrap:anywhere}
+.work87 .inp{width:100%;margin:4px 0;min-width:0}
+.work87 label{font-size:.92em;min-width:0}
+.work87 .btn,.work-tools .btn{width:100%;min-height:44px;height:auto;white-space:normal;margin:0;padding:9px}
+.work87 details{border:1px solid var(--line);border-radius:12px;padding:10px}
+.work87 summary{cursor:pointer;font-weight:700}
+.wgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(142px,100%),1fr));gap:7px;margin-bottom:10px}
+.wline{display:flex;justify-content:space-between;align-items:center;gap:12px;border-bottom:1px solid var(--line);padding:7px 0;font-size:.95em}
+.wline b{text-align:end}
+.home-tools>.btn{flex:1 1 0;min-width:0;font-size:.87em;white-space:normal;line-height:1.45;min-height:46px;height:auto}
+.hsmall [data-t=receipt] svg{color:#18a765}.hsmall [data-t=payment] svg{color:#e44949}.hsmall [data-act=transfer] svg{color:#3888df}
+.hbig [data-t=sale]{background:#ffd450;color:#382500}.hbig [data-t=purchase]{background:#086961;color:white}
+#nf .it-row .rm{background:var(--card);border:1px solid var(--line);color:var(--red,#cf4141);font-size:18px}
+#nf .it-row:not(.ui2-folded)>.g3{display:grid;grid-template-columns:minmax(48px,.56fr) minmax(0,1.42fr) minmax(0,1.14fr);gap:5px;align-items:end}
+#nf .g3>*{min-width:0}
+#nf .g3 .inp{padding-inline:4px;font-size:clamp(12px,3.55vw,16px);min-height:44px}
+#nf .g3 .lt{font-size:clamp(12px,3.5vw,16px);overflow-wrap:anywhere}
+#nf .stk{background:var(--card);color:var(--ink);border-radius:8px;line-height:1.6;font-size:.87em;padding:4px 6px;white-space:normal;overflow-wrap:anywhere}
+#nf .it-row{gap:4px;padding:6px;scroll-margin-bottom:105px}
+#nf .snpick,#nf .invoice-serial-slot button{background:var(--card);color:var(--ink);border:1px solid var(--mut);min-height:44px}
+#nf .invoice-serial-slot input{font-size:15px;letter-spacing:.03em}
+#nf .invoice-details{margin-block:5px}
+#nf .invoice-details>summary{min-height:42px;padding-block:5px}
+#nf .invoice-items-head{margin-top:5px}
+#nf .ui2-invoice-bar{bottom:0;padding:6px 4px;gap:5px;z-index:5}
+#nf input,#nf button{scroll-margin-block:80px 120px}
+#nf .w-undo{width:100%;margin:3px 0 7px}
+#nf .invoice-serial-progress{font-size:.85em}
+#nf .invoice-items{margin:0}
+#nf .fld{margin-block:3px}
+#nf.invoice-editor{padding:9px}
+#main[data-page=home] .draft-item{padding-block:5px}
+#main[data-page=home] .draft-item small{display:none}
+@media(max-width:350px){
+ #nf .g3 .inp{font-size:12px}
+ #nf .it-row:not(.ui2-folded)>.g3{grid-template-columns:52px minmax(0,1fr)}
+ #nf .g3 label:last-child{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center}
+ #nf .g3 .lt{min-height:22px;height:auto;padding:2px}
+ .invoice-types .chip{font-size:.83em;padding-inline:8px}
+ .home-tools>.btn svg{display:none}
+}
+@media(min-width:850px){#nf.invoice-editor{max-width:980px;margin-inline:auto}.work87{gap:14px}}
+#nf .it-row:not(.ui2-folded)>.g3{margin-block:3px;row-gap:2px}
+#nf .it-row .g3 label{margin:0;min-width:0}
+#nf .it-row .stk{display:block;font-size:clamp(12px,3.55vw,16px);margin-block:3px}
+#nf .it-row .stk:empty{display:none}
+#nf .it-row .g3 label:last-child{flex-direction:row;gap:4px}
+#nf .it-row .g3 label:last-child .lt{min-width:0;width:auto}

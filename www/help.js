@@ -172,7 +172,7 @@ function helpAll() {
     sh.qa('.help019-group').forEach(g=>{let n=0;g.querySelectorAll('[data-help-key]').forEach(el=>{const k=el.dataset.helpKey;const match=!q||normalize(HELP[k].join(' ')+' '+HELP_EXAMPLES[k]).includes(q);el.hidden=!match;if(match)n++;if(!q)el.open=false;});g.hidden=n===0;g.open=!!q&&n>0;total+=n;});
     sh.q('#help019-count').textContent=fa(total)+' موضوع';sh.q('#help019-empty').hidden=total!==0;
   });
-  const guide=sh.q('[data-guide]');if(guide)guide.onclick = async () => { if(!isAdmin())return;delete S.settings.guideDone; await save(); sh.close(); goHash('#/home'); };
+  const guide=sh.q('[data-guide]');if(guide)guide.onclick = async () => { if(!isAdmin())return;delete S.settings.guideDone; if(!(await save()))return; sh.close(); goHash('#/home'); };
 }
 
 /* ── first steps guide (home) ── */
@@ -208,7 +208,7 @@ document.addEventListener('change', async e => {
   const i = e.target; if (!(i instanceof HTMLInputElement) || !i.dataset.feat) return;
   if (i.dataset.feat === 'serialAuto') S.settings.serialAuto = i.checked;
   else { const off = Object.assign({}, S.settings.off || {}); if (i.checked) delete off[i.dataset.feat]; else off[i.dataset.feat] = true; S.settings.off = off; }
-  await save(); toast(i.checked ? 'روشن شد.' : 'خاموش شد.'); render();
+  if(!(await save()))return; toast(i.checked ? 'روشن شد.' : 'خاموش شد.'); render();
 });
 
 /* ── weekly self-check ── */

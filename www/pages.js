@@ -90,7 +90,7 @@ function invNotes(i) { return [i.note].concat((i.items || []).map(l => l.note)).
 const INV_TONE = { sale: 'credit', purchase: 'debit', sale_return: 'ora', purchase_return: 'ora' }; // money in green, out red, returns orange
 function invRow(i, q) {
   const hit = q ? (invNotes(i).find(x => matchQ(x, q)) || '') : '';
-  const info = Core.invoiceInfo(S, i); const badge = info.remaining === 0 ? '<span class="bd ok">تسویه</span>' : info.paid > 0 ? '<span class="bd mid">مانده ' + fmt(info.remaining) + '</span>' : '<span class="bd no">تسویه نشده</span>';
+  const info = Core.invoiceInfo(S, i); const badge = info.returnStatus ? '<span class="bd mid">'+info.returnStatus+(info.remaining?' • '+fmt(info.remaining):'')+'</span>' : info.remaining === 0 ? '<span class="bd ok">تسویه</span>' : info.paid > 0 ? '<span class="bd mid">مانده ' + fmt(info.remaining) + '</span>' : '<span class="bd no">تسویه نشده</span>';
   return '<button class="row ui2-invoice-list-row" data-act="go" data-h="#/inv/' + i.id + '"><i class="ui2-person-icon">' + ico('receipt') + '</i><span><b>' + esc(personName(i.personId)) + '</b><small>' + Core.TYPE_FA[i.type] + ' · شماره ' + fa(i.no) + ' · ' + fmtDate(i.date) + '</small>' + (hit ? '<small class="hit">' + ico('search') + esc(hit) + '</small>' : '') + '</span><span class="end"><em class="' + INV_TONE[i.type] + '">' + fmt(info.total) + '</em>' + badge + '</span></button>';
 }
 
@@ -133,7 +133,7 @@ function bulkPeople() {
     let add = 0, dup = 0;
     const candidates=lines.map(splitNamePhone); if (!(await entityBatchConfirm('person',candidates))) return;
     for (const d of candidates) { const r = Core.addPerson(S,d); if (r.ok) add++; else dup++; }
-    if (add) await save(); sh.close(); toast(fa(add) + ' شخص اضافه شد' + (dup ? ' (' + fa(dup) + ' مورد تکراری بود)' : '') + '.', !add); render();
+    if (add) if(!(await save()))return; sh.close(); toast(fa(add) + ' شخص اضافه شد' + (dup ? ' (' + fa(dup) + ' مورد تکراری بود)' : '') + '.', !add); render();
   };
   autoFocus(() => sh.q('[name=t]'));
 }
@@ -186,7 +186,7 @@ function openingImport(kind) {
     const { st2, r } = run(); if (!r.ok) return toast(r.error, true); if (!(r.added + r.updated)) return toast('موردی برای ثبت نیست.', true);
     if (isLocked(r.date) && Date.now() > unlockUntil) { setTimeout(promptUnlock, 60); return toast('تاریخ اول دوره (' + fmtDate(r.date) + ') در دوره قفل‌شده است.', true); }
     const a0 = Core.audit(S).length, a = Core.audit(st2); if (a.length > a0) return toast('ثبت انجام نشد: ' + a[a.length - 1], true);
-    S = st2; Core._pv++; await save(); sh.close(); bumpUsage();
+    S = st2; Core._pv++; if(!(await save()))return; sh.close(); bumpUsage();
     toast(ppl ? fa(r.added) + ' شخص جدید و مانده ' + fa(r.updated) + ' شخص موجود ثبت شد.' : fa(r.added) + ' کالای جدید و موجودی ' + fa(r.updated) + ' کالای موجود ثبت شد.'); render();
   };
   ta.addEventListener('input', () => { out.innerHTML = ''; }); sh.q('#oi-new').addEventListener('change', () => { out.innerHTML = ''; });
@@ -251,15 +251,38 @@ function txForm(type, personId, tx, pre) {
     getExtra:()=>({personId}), setExtra:x=>{if(x.personId && Core.byId(S.people,+x.personId)) {personId=+x.personId; sh.q('#tf-p').textContent=personName(personId);}}
   });
   const setP = id => { personId = id; sh.q('#tf-p').textContent = personName(id); Drafts.touch(f); };
-  if (tx) sh.q('#tf-p').disabled = true; else sh.q('#tf-p').onclick = () => pickList('انتخاب شخص', personItems(), v => setP(+v));
-  const full = sh.q('#tf-full'); if (full) full.onclick = () => { const b = Core.balanceOf(S, personId); if (!b) return toast('مانده صفر است.'); f.amount.value = Core.fmtInput((Math.abs(b))); mwUpdate(f.amount); };
+  if (tx || pre?.ref) sh.q('#tf-p').disabled = true; else sh.q('#tf-p').onclick = () => pickList('انتخاب شخص', personItems(), v => setP(+v));
+  const full = sh.q('#tf-full'); if (full) full.onclick = () => { const b = pre?.ref ? Core.invoiceInfo(S, Core.byId(S.invoices,pre.ref)).remaining : Core.balanceOf(S, personId); if (!b) return toast('مانده صفر است.'); f.amount.value = Core.fmtInput((Math.abs(b))); mwUpdate(f.amount); };
   f.onsubmit = async e => {
     e.preventDefault(); const amount = Core.parseMoney(f.amount.value), date = readDate(f, 'date');
     if (!date) return toast('تاریخ نامعتبر است.', true); if (!amount) return toast('مبلغ را درست وارد کنید.', true);
     if (!tx && !gate()) return;
     if (f.acct && t === 'payment' && !(await cashGuard(+f.acct.value, amount - (tx && tx.acct === +f.acct.value ? tx.amount : 0), date))) return;
+    let excess=0;
+    const target=pre?.ref&&Core.byId(S.invoices,pre.ref);
+    if(target&&amount>Core.invoiceInfo(S,target).remaining){
+      const rem=Core.invoiceInfo(S,target).remaining;
+      excess=amount-rem;
+      if(rem<=0||target.personId!==personId)return toast('فاکتور قابل تسویه نیست.',true);
+      if(!licOk&&freeLeft()<2)return paywall(true);
+      if(!await confirmBox('تسویه فاکتور '+fmt(rem)+' و ثبت جداگانه مازاد '+fmt(excess)+' '+UNIT()+' برای '+personName(personId)+'؟','تأیید دو ردیف'))return;
+    }
     const desc = f.desc.value.trim() || titles[t];
     if (!(await smartGuardConfirm('tx', {type:t,personId,amount,date,desc,acct:f.acct?+f.acct.value:null,ref:pre&&pre.ref||null}, tx&&tx.id))) return;
+    if(excess){
+      if(f.dataset.posting||!f.isConnected||!can('money')||Core.invoiceInfo(S,target).remaining!==amount-excess)return;
+      f.dataset.posting='1';
+      try{
+        const preimage=JSON.stringify(S);
+        const row={personId,type:t,date,acct:+f.acct.value};
+        const first=Core.addTx(S,{...row,amount:amount-excess,desc,ref:target.id});
+        if(!first.ok)return toast(first.error,true);
+        const second=Core.addTx(S,{...row,amount:excess,desc:'اعتبار مستقل • مازاد فاکتور '+target.no});
+        if(!second.ok){S=JSON.parse(preimage);return toast(second.error,true)}
+        if(await done(second,'تسویه و اعتبار جداگانه ثبت شد.')){bumpUsage();txDraft.clear();sh.close()}
+      }finally{delete f.dataset.posting}
+      return;
+    }
     const r = tx ? Core.editTx(S, tx.id, { amount, date, desc: f.desc.value, kind: f.kind ? f.kind.value : tx.kind, acct: f.acct ? +f.acct.value : null })
       : Core.addTx(S, { personId, type: t, kind: f.kind ? f.kind.value : null, amount, date, desc, acct: f.acct ? +f.acct.value : null, ref: pre && pre.ref || null });
     if (await done(r, 'ثبت شد.')) { if (!tx) bumpUsage(); txDraft.clear(); sh.close(); }
@@ -616,11 +639,35 @@ async function submitInvoice(e) {
   // selling below cost: ask first
   if (type === 'sale') {
     const sub = rd.items.reduce((s, l) => s + Math.round(l.qty * l.price), 0), disc = Math.min(rd.discount || 0, sub), rp = Core.replay(S), low = [];
-    rd.items.forEach(l => { const p = Core.byId(S.products, l.productId); if (!p) return; const cost = Core.unitCost(S, p.id, l.note, l.qty) || p.buyPrice || 0; const unit = sub ? l.price * (1 - disc / sub) : l.price; if (cost > 0 && unit < cost - 0.5) low.push('«' + p.name + '»' + (can('cost') ? ': فروش ' + fmt(Math.round(unit)) + ' — خرید ' + fmt(Math.round(cost)) + ' (زیان ' + fmt(Math.round((cost - unit) * l.qty)) + ')' : '')); });
+    Core.invoiceTotals({items:rd.items,discount:disc}).lines.forEach(l=>{
+      const p=Core.byId(S.products,l.productId); if(!p||!l.qty)return;
+      const serials=Core.serialRequired(S,p)?Core.extractSerials(l.note):[];
+      const unit=l.net/l.qty;
+      (serials.length===l.qty?serials:['']).forEach(sn=>{
+        const qty=sn?1:l.qty, cost=Core.unitCost(S,p.id,sn||l.note,qty)||p.buyPrice||0;
+        if(cost>0&&unit<cost-0.5)low.push('«'+p.name+'» '+sn+(can('cost')?' — فروش '+fmt(Math.round(unit))+' — خرید '+fmt(Math.round(cost))+' (زیان '+fmt(Math.round((cost-unit)*qty))+')':''));
+      });
+    });
     if (low.length && !(await confirmBox('این فروش زیر قیمت خرید است:\n' + low.join('\n') + '\nبا زیان ثبت شود؟', 'بله، ثبت کن', true))) return;
   }
   const d = { type, personId: +f.pid.value, date, no: Core.toEn(f.no.value).trim(), items: rd.items, discount: rd.discount, paid: rd.paid, acct: +f.acct.value, note: f.note.value, vatRate: f.vat.checked ? (+f.vr.value || 0) : 0 };
   if (f.wh) { d.wh = +f.wh.value; UI.lastWh = d.wh; }
+  if(type==='sale_return'){
+    const links=Core.returnPreview(S,d,editId);
+    if(!links.length)return toast('فروش متناظر برای برگشت پیدا نشد.',true);
+    if(!await confirmBox(links.map(x=>x.product+' × '+fa(x.qty)+' از فروش شماره '+fa(x.no)).join(' • ')+' — شماره‌های فروش را تأیید می‌کنید؟','تأیید برگشت'))return;
+  }
+  if(editId){
+    const original=Core.byId(S.invoices,editId),first=Core.firstPayment(S,editId);
+    if(original.personId!==d.personId&&first){
+      if(!can('money')||!can('balances'))return toast('مجوز تغییر پرداخت لازم است.',true);
+      const sign=['sale','purchase_return'].includes(type)?1:-1;
+      const before=Core.balanceOf(S,original.personId),after=Core.balanceOf(S,d.personId);
+      const impact=personName(original.personId)+' از '+fmt(before)+' به '+fmt(before-sign*(Core.invoiceTotals(original).total-first.amount))+' • '+personName(d.personId)+' از '+fmt(after)+' به '+fmt(after+sign*(Core.invoiceTotals(d).total-d.paid));
+      if(!await confirmBox('پرداخت همزمان '+fmt(first.amount)+' به '+fmt(d.paid)+' تغییر می‌کند. مانده‌ها به '+UNIT()+' • '+impact,'تأیید انتقال پرداخت',true))return;
+      d.confirmMove=true;
+    }
+  }
   if (!(await smartGuardConfirm('invoice', d, editId))) return;
   const rows=mixedRowsOf(f);let r;
   if(rows.length){if(editId||!can('money'))return toast('مجوز تسویه ترکیبی معتبر نیست.',true);if(f.dataset.mixSaving)return;f.dataset.mixSaving='1';try{if(!(await mixedCashCheck(type==='sale'?'receipt':'payment',rows,date)))return;if(!can('money')||!f.isConnected)return;const old=S,work=JSON.parse(JSON.stringify(old));r=Core.addInvoiceCombined(work,d,rows);if(!r.ok)return r.stockIssue ? alertBox('بررسی موجودی فاکتور',esc(r.error)) : toast(r.error,true);work.settings.vatOn=f.vat.checked;if(!(await mixedPersist(work,old)))return;bumpUsage();Drafts.clear(f);toast('فاکتور و سند ترکیبی ثبت شدند.');goHash('#/inv/'+r.invoice.id);return;}finally{delete f.dataset.mixSaving;}}
@@ -694,7 +741,7 @@ function productForm(p, o) {
 }
 function bulkProducts() {
   const sh = sheet('افزودن چند کالا با نام', '<form id="bf"><p class="hint">هر نام کالا را در یک خط بنویسید. فقط نام ثبت می‌شود؛ قیمت و موجودی را بعداً (مثلاً با فاکتور خرید) وارد می‌کنید. هر کالا خودکار در دسته خودش (آیفون، کابل، شارژر، قاب و…) قرار می‌گیرد. نام‌های تکراری نادیده گرفته می‌شوند.</p><textarea class="inp" name="t" rows="8" style="height:auto;padding:10px" placeholder="گوشی سامسونگ A15&#10;کابل شارژ تایپ‌سی&#10;قاب ژله‌ای"></textarea><button class="btn blue" type="submit">افزودن به انبار</button></form>');
-  sh.q('#bf').onsubmit = async e => { e.preventDefault(); const names = Array.from(new Set(e.target.t.value.split(/\n/).map(s => s.trim()).filter(Boolean))); if (!names.length) return toast('نامی نوشته نشده است.', true); if (!(await entityBatchConfirm('product',names.map(name=>({name}))))) return; let add = 0, dup = 0; for (const n of names) { const r = Core.addProduct(S, { name: n }); if (r.ok) add++; else dup++; } if (add) await save(); sh.close(); toast(fa(add) + ' کالا اضافه شد و در دسته خودش قرار گرفت' + (dup ? ' (' + fa(dup) + ' مورد تکراری بود)' : '') + '.', !add); render(); };
+  sh.q('#bf').onsubmit = async e => { e.preventDefault(); const names = Array.from(new Set(e.target.t.value.split(/\n/).map(s => s.trim()).filter(Boolean))); if (!names.length) return toast('نامی نوشته نشده است.', true); if (!(await entityBatchConfirm('product',names.map(name=>({name}))))) return; let add = 0, dup = 0; for (const n of names) { const r = Core.addProduct(S, { name: n }); if (r.ok) add++; else dup++; } if (add) if(!(await save()))return; sh.close(); toast(fa(add) + ' کالا اضافه شد و در دسته خودش قرار گرفت' + (dup ? ' (' + fa(dup) + ' مورد تکراری بود)' : '') + '.', !add); render(); };
   autoFocus(() => sh.q('[name=t]'));
 }
 function labelSheet(list) {
@@ -763,8 +810,8 @@ function warehouseTools() {
     const r = Core.clearWarehouse(S, { products: mode === 'all', invoices: true }); if (!r.ok) return toast(r.error, true);
     sh.close(true);
     if (!(await backupFirst('پشتیبان قبل از حذف', 'پیشنهاد: اول «خروجی کالاها» را از همین صفحه بگیرید تا بتوانید کالاها را دوباره وارد کنید. پشتیبان کامل برنامه هم همه‌چیز (کالاها، فاکتورها و حساب‌ها) را نگه می‌دارد.', mode === 'all' ? 'انبار را خالی کن' : 'موجودی‌ها را پاک کن', true))) return;
-    try { await kvSet('state_before_reset', JSON.stringify(S)); } catch (x) { /* ignore */ }
-    S = r.state; S.settings.serialCoreStrict = true; UI.prodCat = ''; await save(); toast(mode === 'all' ? 'انبار خالی شد.' : 'موجودی همه کالاها صفر شد.'); render();
+    if(!await Work87.checkpoint('state_before_reset'))return;
+    S = r.state; S.settings.serialCoreStrict = true; UI.prodCat = ''; if(!(await save()))return; toast(mode === 'all' ? 'انبار خالی شد.' : 'موجودی همه کالاها صفر شد.'); render();
   };
 }
 async function productExport() {
@@ -789,7 +836,7 @@ async function productImportText(text) {
     const st2 = Object.assign({}, S, { products: S.products.slice(), adjusts: S.adjusts.slice() });
     const res = Core.importProducts(st2, fresh, { stock: stk }); const a = Core.audit(st2);
     if (a.length) { toast('ورود انجام نشد: ' + a[0], true); return; }
-    S = st2; await save(); sh.close(); toast(fa(res.added) + ' کالا وارد شد' + (res.withStock ? ' (' + fa(res.withStock) + ' با موجودی)' : '') + '.'); UI.prodCat = ''; goHash('#/products'); render();
+    S = st2; if(!(await save()))return; sh.close(); toast(fa(res.added) + ' کالا وارد شد' + (res.withStock ? ' (' + fa(res.withStock) + ' با موجودی)' : '') + '.'); UI.prodCat = ''; goHash('#/products'); render();
   };
 }
 /* ─────────── EXPENSES ─────────── */
@@ -979,9 +1026,9 @@ function pageSettings(section) {
   if (isAdmin()) h += '<div class="card"><div class="ch">' + ico('alert') + 'حذف همه اطلاعات</div><button class="btn red" data-act="wipe">پاک‌کردن کامل برنامه</button></div>';
   next('danger','عملیات حساس','alert','خام کردن یا حذف اطلاعات');
   h += '<p class="hint center">تعداد: ' + fa(S.people.length) + ' شخص · ' + fa(S.products.length) + ' کالا · ' + fa(S.invoices.length) + ' فاکتور · ' + fa(S.tx.length) + ' تراکنش</p>';
-  return { title: section === 'backup' ? 'پشتیبان‌گیری' : 'تنظیمات', html: '<div class="menu019 settings019' + (section === 'backup' ? ' backup019-page' : '') + '">' + groups + h + '</div>', back: '#/more', mount: () => { bindLockCard(); if ($('#setf')) $('#setf').onsubmit = async e => { e.preventDefault(); const f = e.target, oc = S.settings.openingCash || 0; const vr = Core.parseNum(f.vatRate.value || '0'); if (isNaN(vr) || vr < 0 || vr > 100) return toast('درصد ارزش افزوده نامعتبر است.', true); S.settings.business = f.business.value.trim(); S.settings.openingCash = oc; S.settings.vatRate = vr; S.settings.fyMonth = +f.fyMonth.value || 1; const mm = Core.parseNum(f.minMargin.value || '0'); if (!isNaN(mm) && mm >= 0 && mm <= 100) S.settings.minMargin = mm; await save(); toast('ذخیره شد.'); render(); }; if ($('#restore-file')) $('#restore-file').onchange = restoreFile; if ($('#usf')) $('#usf').onsubmit = saveUserSettings; } };
+  return { title: section === 'backup' ? 'پشتیبان‌گیری' : 'تنظیمات', html: '<div class="menu019 settings019' + (section === 'backup' ? ' backup019-page' : '') + '">' + groups + h + '</div>', back: '#/more', mount: () => { bindLockCard(); if ($('#setf')) $('#setf').onsubmit = async e => { e.preventDefault(); const f = e.target, oc = S.settings.openingCash || 0; const vr = Core.parseNum(f.vatRate.value || '0'); if (isNaN(vr) || vr < 0 || vr > 100) return toast('درصد ارزش افزوده نامعتبر است.', true); S.settings.business = f.business.value.trim(); S.settings.openingCash = oc; S.settings.vatRate = vr; S.settings.fyMonth = +f.fyMonth.value || 1; const mm = Core.parseNum(f.minMargin.value || '0'); if (!isNaN(mm) && mm >= 0 && mm <= 100) S.settings.minMargin = mm; if(!(await save()))return; toast('ذخیره شد.'); render(); }; if ($('#restore-file')) $('#restore-file').onchange = restoreFile; if ($('#usf')) $('#usf').onsubmit = saveUserSettings; } };
 }
-async function doBackup(noRender) { const ok = await exportFile('fixquick-backup-' + stamp() + '.json', Core.exportJSON(S), 'application/json'); if (ok) { S.settings.lastBackup = today(); S.settings.lastBackupAt = Date.now(); await save(); toast('پشتیبان آماده شد.'); if (!noRender) render(); } return !!ok; }
+async function doBackup(noRender) { const ok = await exportFile('fixquick-backup-' + stamp() + '.json', Core.exportJSON(S), 'application/json'); if (ok) { S.settings.lastBackup = today(); S.settings.lastBackupAt = Date.now(); if(!(await save()))return; toast('پشتیبان آماده شد.'); if (!noRender) render(); } return !!ok; }
 const hasDocs = () => S.invoices.length + S.tx.length + S.expenses.length + S.cheques.length + S.adjusts.length > 0;
 // a step that needs a fresh backup first: [backup and continue] [continue without backup] [cancel]
 function backupFirst(title, msgHtml, goLabel, danger) {
@@ -1004,7 +1051,7 @@ async function saveUserSettings(e) {
       '<li>با بازیابی یک پشتیبان قدیمی، واحد پول همان پشتیبان برمی‌گردد.</li></ul>توصیه می‌شود اول پشتیبان بگیرید.', 'تغییر بده');
     if (!ok) { f.unit.value = Core.unit; return; }
   }
-  S.settings.sellerName = seller; S.settings.unit = unit; applySettings(S.settings); await save(); toast('تنظیمات کاربری ذخیره شد.'); render();
+  S.settings.sellerName = seller; S.settings.unit = unit; applySettings(S.settings); if(!(await save()))return; toast('تنظیمات کاربری ذخیره شد.'); render();
 }
 async function resetDataFlow() {
   const opts = [['invoices', 'فاکتورهای خرید و فروش و برگشتی‌ها', 'با دریافت و پرداخت‌هایی که روی همان فاکتورها ثبت شده', S.invoices.length],
@@ -1020,16 +1067,17 @@ async function resetDataFlow() {
     const r = Core.resetData(S, o); if (!r.ok) return toast(r.error, true);
     sh.close(true);
     if (!(await backupFirst('پشتیبان قبل از خام کردن', 'موارد انتخاب‌شده برای همیشه پاک می‌شوند. اگر از قبل پشتیبان بگیرید، هر وقت خواستید می‌توانید همه را برگردانید.', 'خام کن', true))) return;
-    try { await kvSet('state_before_reset', JSON.stringify(S)); } catch (x) { /* ignore */ }
-    S = r.state; S.settings.serialCoreStrict = true; await save(); toast('اطلاعات انتخاب‌شده پاک شد؛ اشخاص و کالاها سر جایشان هستند.'); render();
+    if(!await Work87.checkpoint('state_before_reset'))return;
+    S = r.state; S.settings.serialCoreStrict = true; if(!(await save()))return; toast('اطلاعات انتخاب‌شده پاک شد؛ اشخاص و کالاها سر جایشان هستند.'); render();
   };
 }
 async function restoreFile(e) { const file = e.target.files[0]; e.target.value = ''; if (!file) return; await restoreText(await file.text()); }
 async function restoreText(text) {
+  try{text=await Work87.decode(text)}catch{return toast('رمز یا فایل پشتیبان درست نیست.',true)}
   const r = Core.parseBackup(text); if (!r.ok) return toast(r.error, true);
-  const st = r.state; if (!(await confirmBox('اطلاعات فعلی کاملاً با فایل پشتیبان جایگزین می‌شود (' + fa(st.people.length) + ' شخص، ' + fa(st.invoices.length) + ' فاکتور، ' + fa(st.tx.length) + ' تراکنش). ادامه می‌دهید؟', 'جایگزین کن', true))) return;
-  try { await kvSet('state_before_restore', JSON.stringify(S)); } catch (x) { /* ignore */ }
-  const au0 = S.settings.auth, wasAdmin = isAdmin(); S = Object.assign(Core.emptyState(), st); S.settings.serialCoreStrict = true; if (!S.settings.auth && au0) S.settings.auth = au0; applySettings(S.settings); await licCheck(); await save(); toast('بازیابی انجام شد.'); goHash('#/home'); render();
+  const st = r.state; if (!(await confirmBox(Work87.preview(st)+' • اطلاعات فعلی کاملاً با فایل پشتیبان جایگزین می‌شود (' + fa(st.people.length) + ' شخص، ' + fa(st.invoices.length) + ' فاکتور، ' + fa(st.tx.length) + ' تراکنش). ادامه می‌دهید؟', 'جایگزین کن', true))) return;
+  if(!await Work87.checkpoint('state_before_restore'))return;
+  const au0 = S.settings.auth, wasAdmin = isAdmin(); S = Object.assign(Core.emptyState(), st); S.settings.serialCoreStrict = true; if (!S.settings.auth && au0) S.settings.auth = au0; applySettings(S.settings); await licCheck(); if(!(await save()))return; toast('بازیابی انجام شد.'); goHash('#/home'); render();
   if (!wasAdmin) authGate(); // the restored file may have other users: log in again
 }
 
@@ -1052,7 +1100,7 @@ function setPin() {
   let first = null; const sh = pinPad('رمز جدید (۴ رقم)', async (v, s) => {
     if (first === null) { first = v; s.q('b').textContent = 'تکرار رمز'; return false; }
     if (v !== first) { first = null; s.q('b').textContent = 'رمز جدید (۴ رقم)'; toast('تکرار رمز یکسان نبود.', true); return false; }
-    const salt = String(Math.random()).slice(2); S.settings.pinSalt = salt; S.settings.pinHash = await hashPin(v, salt); await save(); s.close(); toast('رمز فعال شد.'); render(); return true;
+    const salt = String(Math.random()).slice(2); S.settings.pinSalt = salt; S.settings.pinHash = await hashPin(v, salt); if(!(await save()))return; s.close(); toast('رمز فعال شد.'); render(); return true;
   });
 }
 
@@ -1077,7 +1125,7 @@ const actions = {
   addPerson: () => personForm(), editPerson: d => personForm(Core.byId(S.people, +d.p)),
   toggleArchived: () => goHash('#/archive'),
   archive: async d => { const p = Core.byId(S.people, +d.p); if(!p || !can('people')) return; const restore = !!p.archived; if(!restore && !(await confirmBox('«'+p.name+'» بایگانی شود؟ سوابق مالی محفوظ می‌ماند.','بایگانی'))) return; if(await done(Core.setArchived(S,p.id,!restore),restore?'به اشخاص فعال بازگشت.':'بایگانی شد.')) goHash('#/archive'); },
-  delPerson: async d => { const p = Core.byId(S.people, +d.p); if (await confirmBox('«' + p.name + '» حذف شود؟', 'حذف', true)) { const r = Core.deletePerson(S, p.id); if (r.ok) { await save(); goHash('#/people'); toast('حذف شد.'); } else toast(r.error, true); } },
+  delPerson: async d => { const p = Core.byId(S.people, +d.p); if (await confirmBox('«' + p.name + '» حذف شود؟', 'حذف', true)) { const r = Core.deletePerson(S, p.id); if (r.ok) { if(!(await save()))return; goHash('#/people'); toast('حذف شد.'); } else toast(r.error, true); } },
   txForm: d => { if (gate()) txForm(d.t, +d.p || null); }, quickTx: d => { if (gate()) txForm(d.t, null); }, txOpen: d => txOpen(+d.id), transfer: d => { if (gate()) transferForm(+d.p || null); },
   stmtRange: d => stmtSheet(+d.p || 0),
   stmtClear: () => { UI.stmtFrom = UI.stmtTo = null; render(); },
@@ -1157,11 +1205,11 @@ const actions = {
   errSeen: () => { try { localStorage.setItem('fq_err_seen', String(diagLoad().length)); } catch (e) { /* ignore */ } render(); },
   reportClear: async () => { if (await confirmBox('خطاهای ثبت‌شده پاک شود؟', 'پاک کن')) { diagClear(); try { localStorage.setItem('fq_err_seen', '0'); } catch (e) { /* ignore */ } render(); } },
   printInv: d => printInvoice(+d.id),
-  addRow: () => { addRow(); calcInvoice(); Drafts.touch($('#nf')); }, rmRow: (d, el) => { const only = $$('.it-row').length <= 1; el.closest('.it-row').remove(); if (only) addRow(); calcInvoice(); Drafts.touch($('#nf')); }, // the only row is emptied instead of staying stuck
+  addRow: () => { addRow(); calcInvoice(); Drafts.touch($('#nf')); }, rmRow: (d, el) => { Work87.remove(el.closest('.it-row')); calcInvoice(); Drafts.touch($('#nf')); }, // the only row is emptied instead of staying stuck
   payFull: () => { const f = $('#nf');if(mixedRowsOf(f).length)return; f.paid.value = Core.fmtInput((+f.dataset.total || 0)); calcInvoice(); Drafts.touch(f); },
   payInv: d => { const i = Core.byId(S.invoices, +d.id), info = Core.invoiceInfo(S, i); const isRec = i.type === 'sale' || i.type === 'purchase_return'; txForm(isRec ? 'receipt' : 'payment', i.personId, null, { ref: i.id }); setTimeout(() => { const f = $('#tf'); f.amount.value = Core.fmtInput((info.remaining)); mwUpdate(f.amount); f.desc.value = 'تسویه فاکتور ' + fa(i.no); }, 30); },
   shareInv: d => shareText(invoiceText(Core.byId(S.invoices, +d.id))),
-  delInv: async d => { const i = Core.byId(S.invoices, +d.id); if (await confirmBox('فاکتور ' + fa(i.no) + ' و همه پرداخت‌های ثبت‌شده‌اش حذف شود؟ اثر آن روی حساب و انبار برگردانده می‌شود.', 'حذف فاکتور', true)) { const r = Core.deleteInvoice(S, i.id); if (r.ok) { await save(); toast('حذف شد.'); goHash('#/invoices'); } else toast(r.error, true); } },
+  delInv: async d => { const i = Core.byId(S.invoices, +d.id); if (await confirmBox('فاکتور ' + fa(i.no) + ' و همه پرداخت‌های ثبت‌شده‌اش حذف شود؟ اثر آن روی حساب و انبار برگردانده می‌شود.', 'حذف فاکتور', true)) { const r = Core.deleteInvoice(S, i.id); if (r.ok) { if(!(await save()))return; toast('حذف شد.'); goHash('#/invoices'); } else toast(r.error, true); } },
   addProduct: () => productForm(), prodOpen: d => prodOpen(+d.id),
   addCheque: () => chequeForm(), personChequeReceive: d => { if (gate()) chequeForm(null, { p: +d.p, dir: 'receive' }); }, personChequePay: d => { if (gate()) personChequePayment(+d.p); },
   chqDone: async d => { const c = Core.byId(S.cheques, +d.id); const sh = sheet('انجام شد', '<p class="msg">' + esc(c.title) + ' — ' + fmt(c.amount) + ' ' + UNIT() + '</p>' + (c.personId ? acctSel(defaultBankId(), 'chq-acct', c.direction === 'receive' ? 'واریز به' : 'برداشت از') + '<button class="btn blue" data-rec>ثبت در حساب ' + esc(personName(c.personId)) + ' (' + (c.direction === 'receive' ? 'دریافت' : 'پرداخت') + ')</button>' : '') + '<button class="btn ghost" data-only>فقط علامت‌گذاری (بدون ثبت در حساب)</button>'); const go = async rec => { const sel = sh.q('[name=chq-acct]'), ac = sel ? +sel.value : null; sh.close(); await done(Core.completeCheque(S, c.id, rec, today(), ac), 'ثبت شد.'); }; const r = sh.q('[data-rec]'); if (r) r.onclick = () => go(true); sh.q('[data-only]').onclick = () => go(false); },
@@ -1180,19 +1228,19 @@ const actions = {
   csvInvoices: async () => { await exportFile('invoices-' + stamp() + '.csv', csvFile([['شماره', 'نوع', 'شخص', 'تاریخ', 'جمع (' + UNIT() + ')', 'تخفیف', 'ارزش افزوده', 'پرداخت‌شده', 'مانده', 'توضیحات / سریال']].concat(S.invoices.map(i => { const n = Core.invoiceInfo(S, i); return [i.no, Core.TYPE_FA[i.type], personName(i.personId), Core.isoToJalali(i.date), Core.shown(n.total), Core.shown(n.discount), Core.shown(n.vat), Core.shown(n.paid), Core.shown(n.remaining), invNotes(i).join(' | ')]; }))), 'text/csv'); },
   csvLedger: async () => { await exportFile('ledger-' + stamp() + '.csv', csvFile([['تاریخ', 'شخص', 'شرح', 'اضافه (' + UNIT() + ')', 'کم (' + UNIT() + ')']].concat(S.tx.slice().sort((a, b) => a.date < b.date ? -1 : 1).map(t => [Core.isoToJalali(t.date), personName(t.personId), t.desc, t.kind === 'debit' ? Core.shown(t.amount) : '', t.kind === 'credit' ? Core.shown(t.amount) : '']))), 'text/csv'); },
   toggleBio: () => toggleBio(), changePass: () => changePass(), newCode: () => newCode(), logout: () => authGate(),
-  help: d => showHelp(d.k), helpAll: () => helpAll(), guideOff: async () => { S.settings.guideDone = true; await save(); render(); },
-  userEdit: d => userForm(d.id ? +d.id : null), lockClear: () => askPass(async () => { delete S.settings.lockDate; await save(); toast('قفل برداشته شد.'); render(); }), autoRestore: () => autoRestoreFlow(),
+  help: d => showHelp(d.k), helpAll: () => helpAll(), guideOff: async () => { S.settings.guideDone = true; if(!(await save()))return; render(); },
+  userEdit: d => userForm(d.id ? +d.id : null), lockClear: () => askPass(async () => { delete S.settings.lockDate; if(!(await save()))return; toast('قفل برداشته شد.'); render(); }), autoRestore: () => autoRestoreFlow(),
   backup: () => doBackup(), saveLocal: () => saveLocal(), resetData: () => resetDataFlow(), exitApp: () => exitPrompt(), restore: () => $('#restore-file').click(), setPin: () => setPin(),
-  setTheme: async d => { S.settings.theme = d.v; applyAppearance(S.settings); await save(); render(); },
-  setAccent: async d => { S.settings.accent = d.v; applyAppearance(S.settings); await save(); render(); },
-  fontStep: async d => { const v = Number(d.v); S.settings.fontScale = v === 0 ? 1 : Math.round(Math.min(FS_MAX, Math.max(FS_MIN, (Number(S.settings.fontScale) || 1) + v * 0.1)) * 100) / 100; applyAppearance(S.settings); await save(); render(); },
+  setTheme: async d => { S.settings.theme = d.v; applyAppearance(S.settings); if(!(await save()))return; render(); },
+  setAccent: async d => { S.settings.accent = d.v; applyAppearance(S.settings); if(!(await save()))return; render(); },
+  fontStep: async d => { const v = Number(d.v); S.settings.fontScale = v === 0 ? 1 : Math.round(Math.min(FS_MAX, Math.max(FS_MIN, (Number(S.settings.fontScale) || 1) + v * 0.1)) * 100) / 100; applyAppearance(S.settings); if(!(await save()))return; render(); },
   audit: () => { const p = Core.audit(S); S.settings.auditAt = today(); S.settings.auditIssues = p.length; save(); if(p.length){goHash('#/safety');}else alertBox('نتیجه بررسی',ico('check')+'مغایرت ساختاری پیدا نشد.'); },
-  wipe: async () => { if (!(await confirmBox('همه اطلاعات برنامه برای همیشه پاک می‌شود. قبلش پشتیبان گرفته‌اید؟', 'ادامه', true))) return; const sh = sheet('تأیید نهایی', '<p class="msg">برای تأیید، کلمه «حذف» را بنویسید.</p><input class="inp" id="wp"><button class="btn red" id="wp-ok">پاک کن</button>'); sh.q('#wp-ok').onclick = async () => { if (sh.q('#wp').value.trim() !== 'حذف') return toast('کلمه تأیید درست نیست.', true); sh.close(); const keep = Object.assign({}, S.settings); delete keep.openingCash; delete keep.lastBackup; S = Core.emptyState(); Object.assign(S.settings, keep); await save(); toast('همه اطلاعات پاک شد.'); goHash('#/home'); render(); }; }
+  wipe: async () => { if (!(await confirmBox('همه اطلاعات برنامه برای همیشه پاک می‌شود. قبلش پشتیبان گرفته‌اید؟', 'ادامه', true))) return; const sh = sheet('تأیید نهایی', '<p class="msg">برای تأیید، کلمه «حذف» را بنویسید.</p><input class="inp" id="wp"><button class="btn red" id="wp-ok">پاک کن</button>'); sh.q('#wp-ok').onclick = async () => { if (sh.q('#wp').value.trim() !== 'حذف') return toast('کلمه تأیید درست نیست.', true); sh.close(); const keep = Object.assign({}, S.settings); delete keep.openingCash; delete keep.lastBackup; S = Core.emptyState(); Object.assign(S.settings, keep); if(!(await save()))return; toast('همه اطلاعات پاک شد.'); goHash('#/home'); render(); }; }
 };
 function personFormInline() { // quick-add from invoice picker
   const sh = sheet('شخص جدید', '<form id="pq"><label class="fld"><span>نام</span><input class="inp" name="name" autocomplete="off"></label><label class="fld"><span>تلفن</span><input class="inp ltr" name="phone" inputmode="tel"></label><button class="btn blue" type="submit">ذخیره و انتخاب</button></form>');
   entityLive(sh.q('#pq'),'person',null);
-  sh.q('#pq').onsubmit = async e => { e.preventDefault(); const f = e.target, d={name:f.name.value,phone:f.phone.value}; if (!(await entityConfirm(f,'person',d,null))) return; const r = Core.addPerson(S, d); if (!r.ok) return toast(r.error, true); await save(); sh.close(); setInvoicePerson(r.person.id); };
+  sh.q('#pq').onsubmit = async e => { e.preventDefault(); const f = e.target, d={name:f.name.value,phone:f.phone.value}; if (!(await entityConfirm(f,'person',d,null))) return; const r = Core.addPerson(S, d); if (!r.ok) return toast(r.error, true); if(!(await save()))return; sh.close(); setInvoicePerson(r.person.id); };
   autoFocus(() => sh.q('[name=name]'));
 }
 
@@ -1237,7 +1285,7 @@ function render(opt) {
   $$('#main [data-act]').forEach(el => { if (!featAllowed(el) || !actAllowed(el)) el.remove(); }); if (res.fab && !featAllowed(fab)) fab.hidden = true;
   main.dataset.page = routeAllowed(page) ? page : 'restricted';
   if (res.mount) res.mount();
-  ui2Mount(main, page);
+  ui2Mount(main, page); Work87.mount(main,page);
   if(typeof paintUpdateNotice==='function')paintUpdateNotice();
   if(typeof refreshSearchViewport==='function')refreshSearchViewport();
 }
@@ -1295,13 +1343,13 @@ async function bioLogin() {
 }
 async function offerBio() {
   if (S.settings.bio || S.settings.bioAsked || !(await bioAvail())) return;
-  S.settings.bioAsked = true; await save();
-  if (await confirmBox('از این به بعد با اثر انگشت وارد برنامه شوید و هر بار رمز نزنید؟', 'فعال‌سازی')) { if (await bioAsk('برای فعال‌سازی، اثر انگشت خود را بگذارید')) { S.settings.bio = true; await save(); toast('ورود با اثر انگشت فعال شد.'); render(); } else toast('فعال نشد. بعداً از تنظیمات می‌توانید فعال کنید.', true); }
+  S.settings.bioAsked = true; if(!(await save()))return;
+  if (await confirmBox('از این به بعد با اثر انگشت وارد برنامه شوید و هر بار رمز نزنید؟', 'فعال‌سازی')) { if (await bioAsk('برای فعال‌سازی، اثر انگشت خود را بگذارید')) { S.settings.bio = true; if(!(await save()))return; toast('ورود با اثر انگشت فعال شد.'); render(); } else toast('فعال نشد. بعداً از تنظیمات می‌توانید فعال کنید.', true); }
 }
 async function toggleBio() {
-  if (S.settings.bio) { S.settings.bio = false; await save(); toast('ورود با اثر انگشت غیرفعال شد.'); render(); return; }
+  if (S.settings.bio) { S.settings.bio = false; if(!(await save()))return; toast('ورود با اثر انگشت غیرفعال شد.'); render(); return; }
   if (!(await bioAvail())) return toast('اثر انگشتی روی این گوشی فعال نیست. ابتدا در تنظیمات گوشی اثر انگشت اضافه کنید.', true);
-  if (await bioAsk('برای فعال‌سازی، اثر انگشت خود را بگذارید')) { S.settings.bio = true; await save(); toast('ورود با اثر انگشت فعال شد.'); render(); } else toast('تأیید نشد.', true);
+  if (await bioAsk('برای فعال‌سازی، اثر انگشت خود را بگذارید')) { S.settings.bio = true; if(!(await save()))return; toast('ورود با اثر انگشت فعال شد.'); render(); } else toast('تأیید نشد.', true);
 }
 
 let legacyOk = false, failN = 0, failUntil = 0;
@@ -1335,12 +1383,13 @@ function authWelcome() {
   $('#a-new', o).onclick = () => authRegister(); bindRestore(o);
 }
 async function authRestore(text) {
+  try{text=await Work87.decode(text)}catch{return toast('رمز یا فایل پشتیبان درست نیست.',true)}
   const r = Core.parseBackup(text); if (!r.ok) return toast(r.error, true);
   const st = r.state, has = S.people.length + S.products.length + S.invoices.length + S.tx.length;
   const msg = 'این فایل شامل ' + fa(st.people.length) + ' شخص، ' + fa(st.products.length) + ' کالا و ' + fa(st.invoices.length) + ' فاکتور است' + (st.settings.auth ? ' (حساب کاربری «' + st.settings.auth.user + '»)' : '') + '.' + (has ? ' اطلاعات فعلی این گوشی با آن جایگزین می‌شود.' : '') + ' ادامه می‌دهید؟';
-  if (!(await confirmBox(msg, 'بازیابی', !!has))) return;
-  try { await kvSet('state_before_restore', JSON.stringify(S)); } catch (x) { /* ignore */ }
-  const au0 = S.settings.auth; S = Object.assign(Core.emptyState(), st); S.settings.serialCoreStrict = true; if (!S.settings.auth && au0) S.settings.auth = au0; applySettings(S.settings); legacyOk = false; await licCheck(); await save();
+  if (!(await confirmBox(Work87.preview(st,false)+' • '+msg, 'بازیابی', !!has))) return;
+  if(!await Work87.checkpoint('state_before_restore'))return;
+  const au0 = S.settings.auth; S = Object.assign(Core.emptyState(), st); S.settings.serialCoreStrict = true; if (!S.settings.auth && au0) S.settings.auth = au0; applySettings(S.settings); legacyOk = false; await licCheck(); if(!(await save()))return;
   if (S.settings.auth) { toast('بازیابی شد. با نام کاربری و رمز قبلی وارد شوید.'); authGate(); }
   else if (S.settings.pinHash) { toast('بازیابی شد. رمز ۴ رقمی قبلی را بزنید.'); authGate(); }
   else { toast('اطلاعات بازیابی شد؛ این پشتیبان حساب کاربری نداشت. یک حساب بسازید.'); authRegister(); }
@@ -1355,7 +1404,7 @@ function authRegister() {
     if (p1.length < 6) return toast('رمز حداقل ۶ نویسه باشد.', true);
     if (p1 !== p2) return toast('تکرار رمز یکسان نیست.', true);
     if (normAns(a).length < 2) return toast('پاسخ سؤال امنیتی را بنویسید.', true);
-    const code = genCode(); S.settings.auth = await mkAuth(u, p1, f.q.value, a, code); delete S.settings.pinHash; delete S.settings.pinSalt; await save();
+    const code = genCode(); S.settings.auth = await mkAuth(u, p1, f.q.value, a, code); delete S.settings.pinHash; delete S.settings.pinSalt; if(!(await save()))return;
     showCode(code, () => { authClose(); toast('خوش آمدید.'); render(); offerBio(); });
   };
 }
@@ -1399,7 +1448,7 @@ function authReset() {
   const o = authOverlay('<h2>رمز جدید</h2><form id="af">' + pwField('p1', 'رمز جدید (حداقل ۶ نویسه)', 'new-password') + pwField('p2', 'تکرار رمز', 'new-password') + '<button class="btn blue" type="submit">ذخیره و ورود</button></form>');
   $('#af', o).onsubmit = async e => {
     e.preventDefault(); const f = e.target; if (f.p1.value.length < 6) return toast('رمز حداقل ۶ نویسه باشد.', true); if (f.p1.value !== f.p2.value) return toast('تکرار رمز یکسان نیست.', true);
-    const code = genCode(); S.settings.auth = await mkAuth(S.settings.auth.user, f.p1.value, undefined, undefined, code, S.settings.auth); await save();
+    const code = genCode(); S.settings.auth = await mkAuth(S.settings.auth.user, f.p1.value, undefined, undefined, code, S.settings.auth); if(!(await save()))return;
     showCode(code, () => { authClose(); toast('رمز جدید فعال شد.'); render(); });
   };
 }
@@ -1410,10 +1459,10 @@ function askPass(then) {
 }
 function changePass() {
   askPass(() => { const sh = sheet('تغییر رمز', '<form id="pf">' + pwField('p1', 'رمز جدید (حداقل ۶ نویسه)') + pwField('p2', 'تکرار رمز') + '<button class="btn blue" type="submit">ذخیره</button></form>');
-    sh.q('#pf').onsubmit = async e => { e.preventDefault(); const f = e.target; if (f.p1.value.length < 6) return toast('رمز حداقل ۶ نویسه باشد.', true); if (f.p1.value !== f.p2.value) return toast('تکرار رمز یکسان نیست.', true); S.settings.auth = await mkAuth(S.settings.auth.user, f.p1.value, undefined, undefined, null, S.settings.auth); await save(); sh.close(); toast('رمز تغییر کرد.'); }; });
+    sh.q('#pf').onsubmit = async e => { e.preventDefault(); const f = e.target; if (f.p1.value.length < 6) return toast('رمز حداقل ۶ نویسه باشد.', true); if (f.p1.value !== f.p2.value) return toast('تکرار رمز یکسان نیست.', true); S.settings.auth = await mkAuth(S.settings.auth.user, f.p1.value, undefined, undefined, null, S.settings.auth); if(!(await save()))return; sh.close(); toast('رمز تغییر کرد.'); }; });
 }
 function newCode() {
-  askPass(async () => { const code = genCode(); S.settings.auth = await mkAuth(S.settings.auth.user, null, undefined, undefined, code, S.settings.auth); await save(); showCode(code, () => { authClose(); toast('کد جدید فعال شد؛ کد قبلی باطل شد.'); }); });
+  askPass(async () => { const code = genCode(); S.settings.auth = await mkAuth(S.settings.auth.user, null, undefined, undefined, code, S.settings.auth); if(!(await save()))return; showCode(code, () => { authClose(); toast('کد جدید فعال شد؛ کد قبلی باطل شد.'); }); });
 }
 
 /* ─────────── scanning into the invoice form ─────────── */
@@ -1478,7 +1527,7 @@ function fillRowProduct(row, p) {
   invoiceRowStock(row,view);
   if ((type === 'sale' || type === 'purchase_return') && view(p.id).available <= 0) toast('«' + p.name + '» برای تاریخ فاکتور در انبار انتخاب‌شده قابل ثبت نیست.', true);
   calcInvoice(); Drafts.touch(f);
-  if (isReturn && !$('.snpick', row).hidden && !Core.extractSerials(invoiceRowNote(row)).length && Core.serialRequired(S, p)) {
+  if ((isReturn || type === 'sale' && changed && view(p.id).available > 0) && !$('.snpick', row).hidden && !Core.extractSerials(invoiceRowNote(row)).length && Core.serialRequired(S, p)) {
     setTimeout(() => { if (row.isConnected) serialPicker(row); }, 120);
   }
 }
@@ -1581,7 +1630,7 @@ async function paywall(blocked) {
     const code = sh.q('#pw-code').value; if (!License.normCode(code)) return toast('کد فعال‌سازی را وارد کنید.', true);
     const r = await License.check(code, dev);
     if (r.ok && r.exp && licNow() > r.exp) return toast('تاریخ اعتبار این کد (' + fmtDate(r.exp) + ') گذشته است. کد تازه بگیرید.', true);
-    if (r.ok) { S.settings.license = { code: License.normCode(code), dev, at: Date.now() }; licInfo = r; licOk = true; await save(); sh.close(); alertBox('🎉 فعال شد', 'نسخه نامحدود روی این ' + DEV + ' فعال شد' + (r.exp ? ' و تا ' + fmtDate(r.exp) + ' معتبر است' : '') + '. از اعتماد شما سپاسگزاریم.'); render(); }
+    if (r.ok) { S.settings.license = { code: License.normCode(code), dev, at: Date.now() }; licInfo = r; licOk = true; if(!(await save()))return; sh.close(); alertBox('🎉 فعال شد', 'نسخه نامحدود روی این ' + DEV + ' فعال شد' + (r.exp ? ' و تا ' + fmtDate(r.exp) + ' معتبر است' : '') + '. از اعتماد شما سپاسگزاریم.'); render(); }
     else toast('کد فعال‌سازی درست نیست یا برای ' + DEV + ' دیگری صادر شده است.', true);
   };
 }

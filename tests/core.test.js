@@ -347,7 +347,8 @@ t('edit invoice updates stock, balance, payment and profit', () => {
   assert.strictEqual(C.balanceOf(s, cu.id), 200);
   assert.ok(!C.editInvoice(s, inv.id, { personId: cu.id, date: D, items: [{ productId: g.id, qty: 9, price: 150 }], paid: 100 }).ok); // more than stock
   assert.strictEqual(C.replay(s).stock[g.id].stock, 3);
-  const e = C.editInvoice(s, inv.id, { personId: c2.id, date: D, items: [{ productId: g.id, qty: 4, price: 150 }], paid: 600 }); assert.ok(e.ok, e.error);
+  assert.ok(!C.editInvoice(s, inv.id, { personId: c2.id, date: D, items: [{ productId: g.id, qty: 4, price: 150 }], paid: 600 }).ok);
+  const e = C.editInvoice(s, inv.id, { confirmMove:true, personId: c2.id, date: D, items: [{ productId: g.id, qty: 4, price: 150 }], paid: 600 }); assert.ok(e.ok, e.error);
   assert.strictEqual(C.replay(s).stock[g.id].stock, 1); assert.strictEqual(C.balanceOf(s, cu.id), 0); assert.strictEqual(C.balanceOf(s, c2.id), 0);
   assert.strictEqual(C.invoiceInfo(s, C.byId(s.invoices, inv.id)).remaining, 0); assert.strictEqual(C.report(s).gross, 200);
   assert.ok(C.editInvoice(s, inv.id, { personId: c2.id, date: D, items: [{ productId: g.id, qty: 4, price: 150 }], paid: 0 }).ok);

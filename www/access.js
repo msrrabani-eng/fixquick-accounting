@@ -112,9 +112,9 @@ function userForm(id) {
     const perms = Object.fromEntries(PERMS.map(p => [p[0], f['pm_' + p[0]].checked])); perms.discount = disc;
     const x = u || { id: Date.now() }; x.user = name; x.perms = perms; if (f.off) x.off = f.off.checked;
     if (pass) { x.salt = newSalt(); x.hash = await hashPin(pass, x.salt); }
-    if (!u) us.push(x); await save(); sh.close(); toast('کاربر ذخیره شد.'); render();
+    if (!u) us.push(x); if(!(await save()))return; sh.close(); toast('کاربر ذخیره شد.'); render();
   };
-  const del = sh.q('[data-del]'); if (del) del.onclick = async () => { if (!(await confirmBox('کاربر «' + u.user + '» حذف شود؟ اسنادی که ثبت کرده می‌مانند.', 'حذف', true))) return; S.settings.users = us.filter(x => x !== u); await save(); sh.close(); render(); };
+  const del = sh.q('[data-del]'); if (del) del.onclick = async () => { if (!(await confirmBox('کاربر «' + u.user + '» حذف شود؟ اسنادی که ثبت کرده می‌مانند.', 'حذف', true))) return; S.settings.users = us.filter(x => x !== u); if(!(await save()))return; sh.close(); render(); };
 }
 // who did what in the period (admin)
 function staffReport(from, to) {
@@ -135,7 +135,7 @@ function lockCard() {
 }
 function bindLockCard() {
   const f = $('#lkf'); if (!f) return;
-  f.onsubmit = async e => { e.preventDefault(); const d = readDate(f, 'ld'); if (!d) return toast('تاریخ نامعتبر است.', true); if (d > today()) return toast('تاریخ قفل نمی‌تواند بعد از امروز باشد.', true); askPass(async () => { S.settings.lockDate = d; await save(); toast('اسناد تا ' + fmtDate(d) + ' قفل شد.'); render(); }); };
+  f.onsubmit = async e => { e.preventDefault(); const d = readDate(f, 'ld'); if (!d) return toast('تاریخ نامعتبر است.', true); if (d > today()) return toast('تاریخ قفل نمی‌تواند بعد از امروز باشد.', true); askPass(async () => { S.settings.lockDate = d; if(!(await save()))return; toast('اسناد تا ' + fmtDate(d) + ' قفل شد.'); render(); }); };
 }
 
 /* ── automatic daily backup (on the phone: Documents/FixQuick, the last 7 days) ── */
@@ -158,7 +158,7 @@ async function autoBackup(force) {
       if (where) { try { const r = await FS.readdir({ path: 'FixQuick', directory: where }); const files = (r.files || []).map(x => (typeof x === 'string' ? x : x.name)).filter(n => /^fixquick-auto-\d{4}-\d\d-\d\d\.json$/.test(n)).sort(); for (const n of files.slice(0, -7)) await FS.deleteFile({ path: 'FixQuick/' + n, directory: where }); } catch (e) { /* ignore */ } }
     } else { try { await kvSet('auto_backup', json); await kvSet('auto_backup_date', t); where = 'APP'; } catch (e) { /* ignore */ } }
     autoBkAt = Date.now(); try { localStorage.removeItem('fq_autobk_try'); } catch (e) { /* ignore */ }
-    if (where && (S.settings.autoBk !== t || S.settings.autoBkWhere !== where)) { S.settings.autoBk = t; S.settings.autoBkWhere = where; await save(); }
+    if (where && (S.settings.autoBk !== t || S.settings.autoBkWhere !== where)) { S.settings.autoBk = t; S.settings.autoBkWhere = where; if(!(await save()))return; }
   } catch (e) { diagLog('autobackup', e && e.message || String(e)); }
 }
 /* ── «ذخیره»: one tap → the backup file goes to a fixed folder (phone: Documents/FixQuick, Windows: Documents\FixQuick) ── */
@@ -172,7 +172,7 @@ async function saveLocal() {
   for (const dir of ['DOCUMENTS', 'DATA']) { try { await fsWriteText(FS, { path: 'FixQuick/' + name, data: json, directory: dir, encoding: 'utf8', recursive: true }); if (!(await fsWritten(FS, 'FixQuick/' + name, dir, json))) throw new Error('فایل کامل نوشته نشد'); where = dir; break; } catch (e) { why = e && e.message || String(e); } }
   if (!where) { toast('ذخیره ممکن نشد: ' + why, true); return false; }
   try { const r = await FS.readdir({ path: 'FixQuick', directory: where }); const files = (r.files || []).map(x => (typeof x === 'string' ? x : x.name)).filter(n => SAVE_RX.test(n)).sort(); for (const n of files.slice(0, -SAVE_KEEP)) await FS.deleteFile({ path: 'FixQuick/' + n, directory: where }); } catch (e) { /* ignore */ }
-  S.settings.lastBackup = today(); S.settings.lastBackupAt = Date.now(); S.settings.lastSave = { at: Date.now(), where, name }; await save();
+  S.settings.lastBackup = today(); S.settings.lastBackupAt = Date.now(); S.settings.lastSave = { at: Date.now(), where, name }; if(!(await save()))return;
   const sh = sheet('ذخیره شد', '<p class="msg">' + ico('save') + ' اطلاعات در این مسیر ذخیره شد:</p><p class="pathbox"><b>' + saveWhere(where) + '</b><br><span class="ltr">' + esc(name) + '</span></p><p class="hint">' + fa(SAVE_KEEP) + ' ذخیرهٔ آخر نگه داشته می‌شود. برای بازگرداندن: تنظیمات › «بازیابی از ذخیره‌ها».' + (where === 'DATA' ? ' این پوشه با حذف برنامه پاک می‌شود؛ یک نسخه هم برای خودتان بفرستید.' : ' اگر گوشی گم یا خراب شود این فایل هم از دست می‌رود؛ گاهی یک نسخه هم برای خودتان (تلگرام/Drive) بفرستید.') + '</p><div class="row2"><button class="btn blue" data-sh>' + ico('share') + 'ارسال همین فایل</button><button class="btn ghost" data-close>باشه</button></div>');
   sh.q('[data-sh]').onclick = async () => { sh.close(); await exportFile(name, json, 'application/json'); };
   render(); return true;

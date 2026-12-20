@@ -22,6 +22,7 @@ function save() {
   dataVer++;
   let json;
   try { json = JSON.stringify(S); } catch (e) { toast('خطا در آماده‌سازی ذخیره: ' + (e.message || e), true); return Promise.resolve(false); }
+  const who=typeof curName==='function'?curName():'';
   const job = saveChain.then(async () => {
     if (storageFault) return false;
     if (Date.now() - lastPrev > 3600e3) {
@@ -29,10 +30,14 @@ function save() {
       if (prev) await kvSet('state_prev', prev);
       lastPrev = Date.now();
     }
-    await kvSet('state', json);
+    const previous=await kvGet('state');
+    const pending=await Work87.prepare(previous,json,who);
+    await kvSet('state', pending);
+    Work87.committed(pending);
     return true;
-  }).catch(e => {
+  }).catch(async e => {
     storageFault = true;
+    try{const prior=await kvGet('state');if(prior){S=JSON.parse(prior);dataVer++;render()}}catch{}
     toast('ذخیره‌سازی ناموفق بود. هیچ تأیید ذخیره‌ای معتبر نیست: ' + (e && e.message || e), true);
     return false;
   });
