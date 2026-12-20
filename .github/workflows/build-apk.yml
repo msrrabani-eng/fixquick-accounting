@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -27,7 +27,6 @@ jobs:
       - name: Unit tests (accounting engine and safe draft recovery)
         run: |
           node tests/core.test.js
-          node tests/bank.test.js
           node tests/vol002.test.js
           node tests/vol003.test.js
           node tests/vol004.test.js
@@ -55,9 +54,7 @@ jobs:
           npm ls --depth=0 || true
 
       - name: Create Android project
-        run: |
-          npx cap add android
-          python3 native/install.py
+        run: npx cap add android
 
       - name: Permissions (camera for QR scanning, fingerprint, saving backups to Documents)
         run: |
@@ -118,7 +115,7 @@ jobs:
           block = ('    signingConfigs {\n        fixq {\n            storeFile file("' + ks + '")\n'
                    '            storePassword "android"\n            keyAlias "androiddebugkey"\n            keyPassword "android"\n        }\n    }\n')
           g, n1 = re.subn(r'^android \{\n', lambda m: m.group(0) + block, g, count=1, flags=re.M)
-          g, n2 = re.subn(r'^(\s*)buildTypes \{\n', lambda m: m.group(0) + m.group(1) + '    debug {\n' + m.group(1) + '        debuggable false\n' + m.group(1) + '        signingConfig signingConfigs.fixq\n' + m.group(1) + '    }\n', g, count=1, flags=re.M)
+          g, n2 = re.subn(r'^(\s*)buildTypes \{\n', lambda m: m.group(0) + m.group(1) + '    debug {\n' + m.group(1) + '        signingConfig signingConfigs.fixq\n' + m.group(1) + '    }\n', g, count=1, flags=re.M)
           assert n1 == 1 and n2 == 1, (n1, n2)
           open(f, 'w').write(g)
           PY
@@ -137,7 +134,6 @@ jobs:
         run: |
           AAPT=$(ls "$ANDROID_HOME"/build-tools/*/aapt | sort -V | tail -1)
           "$AAPT" dump badging FixQuick-Accounting.apk > apk-badging.txt
-          if grep -q '^application-debuggable' apk-badging.txt; then echo 'Debugging must be disabled'; exit 1; fi
           EXPECTED_CODE=$((100000 + ${{ github.run_number }}))
           PACKAGE_LINE=$(sed -n '1p' apk-badging.txt)
           printf '%s\n' "$PACKAGE_LINE"
@@ -173,17 +169,25 @@ jobs:
           name: FixQuick-Accounting-APK
           path: FixQuick-Accounting.apk
 
-      - name: Build private bank companion
+      - name: Keep the exact versions for every later build
+        if: github.ref == 'refs/heads/main'
         run: |
-          python3 native/companion.py
-          (cd android && ./gradlew assembleDebug --no-daemon --stacktrace)
-          cp android/app/build/outputs/apk/debug/app-debug.apk FixQuick-Bank.apk
-          AS=$(ls $ANDROID_HOME/build-tools/*/apksigner | sort -V | tail -1)
-          "$AS" verify --print-certs FixQuick-Bank.apk
-          AAPT=$(ls $ANDROID_HOME/build-tools/*/aapt | sort -V | tail -1)
-          "$AAPT" dump badging FixQuick-Bank.apk > companion-info.txt
-          grep "^package: name='ir.fixquick.accounting.bank'" companion-info.txt
-      - uses: actions/upload-artifact@v4
-        with:
-          name: FixQuick-Bank-APK
-          path: FixQuick-Bank.apk
+          if [ -n "$(git status --porcelain package-lock.json)" ]; then
+            git config user.name "github-actions[bot]"; git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+            git add package-lock.json && git commit -m "Lock dependency versions (package-lock.json) from build ${{ github.run_number }}"
+            git pull --rebase origin main && git push origin HEAD:main || echo "could not save package-lock.json this time; the next build will try again"
+          else echo "package-lock.json unchanged"; fi
+
+      - name: Publish this version (kept for good) and update "latest"
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          N=${{ github.run_number }}; V=$APP_VER
+          cp FixQuick-Accounting.apk "FixQuick-Accounting-$V-build$N.apk"
+          # one release per build, never deleted: every old APK stays downloadable (with the full source of that version)
+          gh release create "v$V-build$N" "FixQuick-Accounting-$V-build$N.apk" --target "$GITHUB_SHA" --latest=false \
+            --title "Fix Quick Accounting $V (build $N)" --notes "APK version $V, build $N, from commit ${GITHUB_SHA::7}."
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest FixQuick-Accounting.apk --target "$GITHUB_SHA" --latest \
+            --title "Fix Quick Accounting $V (build $N)" --notes "Newest APK: version $V, build $N, commit ${GITHUB_SHA::7}. Every earlier version is in its own release."

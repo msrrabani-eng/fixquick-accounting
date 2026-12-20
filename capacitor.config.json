@@ -2,7 +2,6 @@
   "appId": "ir.fixquick.accounting",
   "appName": "فیکس کوییک",
   "webDir": "www",
-  "loggingBehavior": "none",
   "android": {
     "backgroundColor": "#f4f6f8"
   }
