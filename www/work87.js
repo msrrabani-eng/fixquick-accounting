@@ -243,11 +243,9 @@ function trade(){
  }
  sh.el.addEventListener('input',update);sh.el.addEventListener('change',update);update();
 }
-let nextPurchase=null;
 function fastSale(i){
- if(Drafts.list().some(x=>x.kind==='invoice:sale'))return toast('اول پیش‌نویس فروش را تکمیل یا لغو کنید.',true);
  if(i.date>today())return toast('تاریخ خرید در آینده است.',true);
- nextPurchase=i.id;goHash('#/new/sale');
+ goHash('#/new/sale/from-'+i.id);
 }
 function populate(i,f){
  const rows=[];
@@ -256,7 +254,7 @@ function populate(i,f){
  for(const item of i.items){
    const p=C.byId(S.products,item.productId);if(!p)continue;
    const available=remaining.get(p.id)??view(p.id).available;
-   const live=new Set(C.serialsInStock(S,p.id,0,+f.wh?.value||undefined).filter(x=>x.invoiceId===i.id).map(x=>x.serial));
+   const live=new Set(C.invoiceSerialsInStock(S,p.id,0,+f.wh?.value||undefined,readDate(f,'date')).filter(x=>x.invoiceId===i.id).map(x=>x.serial));
    const sns=C.extractSerials(item.note).filter(sn=>live.has(sn));
    const qty=Math.min(available,C.serialRequired(S,p)?sns.length:item.qty);
    if(qty<=0)continue;
@@ -334,8 +332,8 @@ function mount(main,page){
  }
  const f=$('#nf',main);
  if(f){
-   const i=nextPurchase&&C.byId(S.invoices,nextPurchase);nextPurchase=null;
-   if(i&&f.type.value==='sale'&&!f.dataset.edit&&can('purchase'))populate(i,f);
+   const id=quickPurchaseId(),i=id&&C.byId(S.invoices,id);
+   if(i&&i.type==='purchase'&&!Drafts.get('invoice:quick:'+id)&&f.type.value==='sale'&&!f.dataset.edit&&can('purchase'))populate(i,f);
    f.addEventListener('focusin',e=>{
     if(!e.target.matches('input,textarea'))return;
     const current=e.target;setTimeout(()=>{if(current.isConnected&&document.activeElement===current&&current.getBoundingClientRect().bottom>$('#nf-save').getBoundingClientRect().top-10)current.scrollIntoView({block:'center'})},220);

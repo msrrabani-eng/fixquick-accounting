@@ -45,6 +45,10 @@ function pageHome() {
   if (tools.length) h += '<div class="home-tools">' + tools.join('') + '</div>';
   if (can('backup') && hasData && (days === null || days > 7)) h += '<div class="alert warn">' + ico('save') + (days === null ? 'هنوز پشتیبان نگرفته‌اید.' : 'آخرین پشتیبان ' + fa(days) + ' روز پیش بوده.') + ' <button class="lnk" data-act="saveLocal">ذخیره کن</button></div>';
   const draftNames = { 'invoice:sale':'فاکتور فروش', 'invoice:purchase':'فاکتور خرید', 'invoice:sale_return':'برگشت از فروش', 'invoice:purchase_return':'برگشت از خرید', 'transfer:new':'حواله بین اشخاص', 'bank-transfer:new':'انتقال بین بانک و صندوق', 'cheque:new':'ثبت چک', 'cheque:legacy:new':'چک / قسط یادآور', 'expense:new':'ثبت هزینه', 'tx:receipt:new':'دریافت', 'tx:payment:new':'پرداخت', 'tx:manual:new':'تراکنش حساب', 'person:new':'ثبت شخص جدید', 'product:new':'ثبت کالای جدید', 'product:invoice:new':'کالای جدید داخل فاکتور', 'account:bank:new':'حساب بانکی جدید', 'account:cash:new':'صندوق جدید', 'voucher:new':'سند حسابداری جدید', 'warehouse-transfer:new':'حواله انتقال انبار', 'warehouse:new':'انبار جدید' };
+  for(const d of Drafts.list())if(/^invoice:quick:\d+$/.test(d.kind)&&can('purchase')){
+    const inv=Core.byId(S.invoices,+d.kind.split(':')[2]);
+    draftNames[d.kind]='فروش از خرید '+(inv?fa(inv.no):'حذف‌شده');
+  }
   const drafts = Drafts.list().filter(x => (draftNames[x.kind] || x.kind.startsWith('invoice:edit:')) &&
     (!x.kind.startsWith('invoice:purchase') || can('purchase')) &&
     (!/(cheque|transfer|tx:|expense|account:)/.test(x.kind) || can('money')) &&
@@ -385,7 +389,12 @@ function invoiceText(i) {
 }
 
 /* Each invoice type gets its own unsaved draft; edits have separate keys. */
-function invoiceDraftKey(type,ed) { return ed ? 'invoice:edit:' + ed.id : 'invoice:' + type; }
+function quickPurchaseId(){
+  return can('purchase') ? Number(/^#\/new\/sale\/from-(\d+)$/.exec(location.hash)?.[1]||0) : 0;
+}
+function invoiceDraftKey(type,ed) {
+  if(!ed&&type==='sale'&&quickPurchaseId())return 'invoice:quick:'+quickPurchaseId();
+  return ed ? 'invoice:edit:' + ed.id : 'invoice:' + type; }
 
 /* new invoice page */
 function stockViewForInvoice(f) {
@@ -1105,13 +1114,15 @@ function setPin() {
 }
 
 /* ─────────── actions ─────────── */
-function recentSaleProducts(stock, limit = 8) {
+function recentSaleProducts(stock, limit = 12) {
   const recent = new Set();
-  const purchases = S.invoices.filter(invoice => invoice.type === 'purchase').sort((a, b) => b.id - a.id);
-  for (const invoice of purchases) {
-    for (const item of invoice.items) {
-      if (stock(item.productId).available > 0) recent.add(item.productId);
-      if (recent.size === limit) return [...recent];
+  const purchases = S.invoices.filter(i=>i.type==='purchase').sort((a,b)=>b.id-a.id);
+  for(const invoice of purchases){
+    for(const item of invoice.items){
+      const id=item.productId;
+      if(recent.has(id))continue;
+      if(stock(id).available>0)recent.add(id);
+      if(recent.size===limit)return [...recent];
     }
   }
   return [...recent];
@@ -1146,6 +1157,7 @@ const actions = {
   invDraftDiscard: () => actions.invCancel(), // compatibility with older buttons/tests
   resumeDraft: d => {
     const k=String(d.k||''), data=Drafts.get(k); if(!data)return toast('این پیش‌نویس دیگر موجود نیست.',true);
+    if(/^invoice:quick:\d+$/.test(k)&&can('purchase'))return goHash('#/new/sale/from-'+k.split(':')[2]);
     if(k.startsWith('invoice:edit:')){const id=+k.split(':').pop();if(!can('edit')||!Core.byId(S.invoices,id)) return toast('ویرایش فاکتور مجاز نیست.',true); return goHash('#/edit/'+id);}
     if(k.startsWith('invoice:')){const t=k.slice(8);if(!Core.TYPE_FA[t])return;if((t==='purchase'||t==='purchase_return')&&!can('purchase'))return;return goHash('#/new/'+t);}
     if(k==='person:new'){if(can('people'))return personForm(); return;}
@@ -1171,7 +1183,21 @@ const actions = {
     const f = $('#nf'), type = f.type.value, row = el.closest('.it-row'), fill = p => fillRowProduct(row, p);
     if (type === 'sale_return') return pickReturnProduct(f, row);
     const top = Core.frequentProducts(S, type, +f.pid.value || 0, 12), view=stockViewForInvoice(f);
-    pickList('انتخاب کالا', Core.productStats(S).map(x => ({ value: x.product.id, label: x.product.name, sub: [x.product.sku, can('cost') && x.avg ? 'میانگین خرید ' + fmt(x.avg) : '', view(x.product.id).prior ? 'موجودی فعلی '+Core.fmtQty(view(x.product.id).current)+' + تعداد قبلی فاکتور' : ''].filter(Boolean).join(' · '), cat: Core.catOf(x.product), right: (['sale','purchase_return'].includes(type) ? 'قابل ثبت: ' : '') + Core.fmtQty(view(x.product.id).available) + ' ' + x.product.unit, cls: view(x.product.id).available <= 0 ? 'debit' : '' })).sort((a, b) => faCmp(a.label, b.label)), v => fill(Core.byId(S.products, +v)), { addNew: can('warehouse') ? 'کالای جدید' : '', cats: true, top, recent: type === 'sale' ? recentSaleProducts(view) : [], topLabel: (type === 'sale' || type === 'sale_return') ? 'پرخریدهای این مشتری' : 'پرتکرار از این فروشنده', onAdd: () => productForm(null, { inInvoice: true, onSaved: fill }) });
+    const recent=type==='sale'?recentSaleProducts(view):[], badges=new Map();
+    if(type==='sale'&&can('purchase')){
+      const latest=S.invoices.filter(i=>i.type==='purchase').sort((a,b)=>b.id-a.id)[0];
+      if(latest){
+        const ids=[...new Set(latest.items.map(l=>l.productId))];
+        for(const id of ids){
+          const x=view(id),label='خرید '+fa(latest.no);
+          const why=x.available>0?'':latest.date>readDate(f,'date')?'تاریخ فروش قبل از خرید است':
+            x.current>0?'تاریخ و گردش انبار را بررسی کنید':Core.multiWh(S)&&+f.wh?.value!==Core.whOf(S,latest)?'انبار خرید متفاوت است':'موجودی قابل فروش ندارد';
+          badges.set(id,label+(why?' • '+why:''));
+        }
+        recent.splice(0,recent.length,...new Set([...ids,...recent]));
+      }
+    }
+    pickList('انتخاب کالا', Core.productStats(S).map(x => ({ value: x.product.id, label: x.product.name, sub: [badges.get(x.product.id), x.product.sku, can('cost') && x.avg ? 'میانگین خرید ' + fmt(x.avg) : '', view(x.product.id).prior ? 'موجودی فعلی '+Core.fmtQty(view(x.product.id).current)+' + تعداد قبلی فاکتور' : ''].filter(Boolean).join(' · '), cat: Core.catOf(x.product), right: (['sale','purchase_return'].includes(type) ? 'قابل ثبت: ' : '') + Core.fmtQty(view(x.product.id).available) + ' ' + x.product.unit, cls: view(x.product.id).available <= 0 ? 'debit' : '' })).sort((a, b) => faCmp(a.label, b.label)), v => fill(Core.byId(S.products, +v)), { addNew: can('warehouse') ? 'کالای جدید' : '', cats: true, top, recent, topLabel: (type === 'sale' || type === 'sale_return') ? 'پرخریدهای این مشتری' : 'پرتکرار از این فروشنده', onAdd: () => productForm(null, { inInvoice: true, onSaved: fill }) });
   },
   plGo: d => { UI.rep = d.k; goHash('#/reports/sum'); },
   more: d => { UI[d.k] = (UI[d.k] || 0) + ({ limInv: 100, limProd: 100, limLedger: 200 }[d.k] || 150); render(); },
