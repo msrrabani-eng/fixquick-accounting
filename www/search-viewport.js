@@ -48,6 +48,11 @@
  document.addEventListener('pointerup',up,true);
  document.addEventListener('pointercancel',e=>{if(tap&&e.pointerId===tap.id)finishTap();},true);
  document.addEventListener('click',clicked,true);
+ // A viewport refresh must not pull the list back to an offscreen input.
+ let lastField=null,lastHeight=0,manual=false;
+ function userScroll(){manual=true;}
+ for(const name of ['wheel','touchmove','pointercancel'])document.addEventListener(name,userScroll,{capture:true,passive:true});
+ document.addEventListener('pointermove',e=>{if(e.buttons)userScroll();},true);
  function sync(){
   if(tap){
    if(tap.input.isConnected&&tap.target.isConnected&&location.hash===tap.hash)return;
@@ -57,6 +62,10 @@
   const input=el&&el.matches&&el.matches(selector)?el:null;
   const body=document.body;if(!body)return;
   const height=v?.height||window.innerHeight;
+  const changed=lastField!==el;
+  if(changed)manual=false;
+  const reveal=changed||(!manual&&lastHeight-height>1);
+  lastField=el;lastHeight=height;
   if(!input){normalHeight=height;wasReduced=false;}
   if(input!==active){if(!active)normalHeight=Math.max(normalHeight,height);wasReduced=false;active=input;}
   const reduced=!!input&&height>0&&(Math.max(normalHeight,window.innerHeight,document.documentElement.clientHeight)-height>100);
@@ -70,7 +79,7 @@
   const main=document.querySelector('#main'),sheet=input?.closest('.sheet-wrap');
   if(main)main.classList.toggle('fq-search-active',!!input&&!sheet&&main.contains(input));
   document.querySelectorAll('.sheet-wrap').forEach(w=>w.classList.toggle('fq-search-active',w===sheet));
-  if(input){const box=input.closest('.ui2-search-row')||input.closest('.sbox,.gs')||input,scroll=sheet?.querySelector('.sheet-b')||main;
+  if(input&&reveal){const box=input.closest('.ui2-search-row')||input.closest('.sbox,.gs')||input,scroll=sheet?.querySelector('.sheet-b')||main;
    if(scroll){const a=box.getBoundingClientRect(),b=scroll.getBoundingClientRect();if(a.top<b.top+6)scroll.scrollTop+=a.top-b.top-6;else if(a.bottom>b.bottom-6)scroll.scrollTop+=a.bottom-b.bottom+6;}
   }
   // Ordinary data entry also needs viewport bounds, but must not inherit search filtering or Enter handling.
@@ -82,13 +91,13 @@
   if(main)main.classList.toggle('fq-form-editing',!!field&&!fs&&main.contains(field));
   document.querySelectorAll('.sheet-wrap').forEach(w=>w.classList.toggle('fq-form-active',w===fs));
   const sc=fs?.querySelector('.sheet-b')||main;
-  if(field&&sc&&sc.contains(field)){const a=field.getBoundingClientRect(),b=sc.getBoundingClientRect();if(a.top<b.top+6)sc.scrollTop+=a.top-b.top-6;else if(a.bottom>b.bottom-8)sc.scrollTop+=a.bottom-b.bottom+8;}
+  if(reveal&&field&&sc&&sc.contains(field)){const a=field.getBoundingClientRect(),b=sc.getBoundingClientRect();if(a.top<b.top+6)sc.scrollTop+=a.top-b.top-6;else if(a.bottom>b.bottom-8)sc.scrollTop+=a.bottom-b.bottom+8;}
  }
  function schedule(){clearTimeout(timer);timer=setTimeout(sync,40);}
  window.refreshSearchViewport=sync;
- document.addEventListener('focusin',sync);
+ document.addEventListener('focusin',()=>{lastField=null;sync();});
  document.addEventListener('focusout',schedule);
- document.addEventListener('input',e=>{if(e.target.matches?.(selector))schedule();});
+ document.addEventListener('input',e=>{if(e.target.matches?.(selector)){lastField=null;schedule();}});
  document.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing&&e.target.matches?.(selector)){e.preventDefault();e.target.blur();schedule();}});
  window.addEventListener('resize',schedule);window.addEventListener('hashchange',()=>{finishTap();schedule();});
  window.visualViewport?.addEventListener('resize',schedule);window.visualViewport?.addEventListener('scroll',schedule);
