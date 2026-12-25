@@ -49,6 +49,9 @@ function pageHome() {
     const inv=Core.byId(S.invoices,+d.kind.split(':')[2]);
     draftNames[d.kind]='فروش از خرید '+(inv?fa(inv.no):'حذف‌شده');
   }
+  for(const d of Drafts.list())if(/^invoice:stock:\d+$/.test(d.kind)&&can('warehouse')){
+    draftNames[d.kind]='فروش '+(Core.byId(S.products,+d.kind.split(':')[2])?.name||'از انبار');
+  }
   const drafts = Drafts.list().filter(x => (draftNames[x.kind] || x.kind.startsWith('invoice:edit:')) &&
     (!x.kind.startsWith('invoice:purchase') || can('purchase')) &&
     (!/(cheque|transfer|tx:|expense|account:)/.test(x.kind) || can('money')) &&
@@ -74,7 +77,7 @@ function pageHome() {
   else if (licOk && licInfo.exp && licDaysLeft() <= 30) h = '<div class="alert">' + ico('star') + 'اعتبار نسخه نامحدود ' + (licDaysLeft() ? fa(licDaysLeft()) + ' روز دیگر' : 'امروز') + ' تمام می‌شود (' + fmtDate(licInfo.exp) + '). <button class="lnk" data-act="activate">تمدید</button></div>' + h;
   if (!licOk && !licExpired()) { const left = freeLeft(); if (left <= 10) h = '<div class="alert' + (left ? '' : ' warn') + '">' + (left ? ico('star') + fa(left) + ' فاکتور و سند رایگان باقی مانده است.' : ico('star') + 'ثبت رایگان تمام شده است.') + ' <button class="lnk" data-act="activate">نسخه نامحدود</button></div>' + h; }
   const errs = diagLoad(); let seen = 0; try { seen = +localStorage.getItem('fq_err_seen') || 0; } catch (e) { /* ignore */ }
-  if (errs.length > seen) h = '<div class="alert warn">' + ico('alert') + 'برنامه با خطا روبه‌رو شده است. لطفاً گزارش را بفرستید تا برطرف شود. <button class="lnk" data-act="reportWa">ارسال گزارش</button> <button class="lnk" data-act="errSeen">بستن</button></div>' + h;
+  if (errs.length > seen) h = '<div class="alert warn">' + ico('alert') + 'برنامه با خطا روبه‌رو شده است. لطفاً گزارش را بفرستید تا برطرف شود. <button class="lnk" data-act="reportCopy">کپی خلاصه خطا</button> <button class="lnk" data-act="errSeen">بستن</button></div>' + h;
   return { title: S.settings.business || 'حسابداری فیکس کوییک', html: h };
 }
 function pageAccountSummary(){
@@ -109,8 +112,8 @@ function pagePeople() {
   list.sort((x,y) => (searching ? scores.get(y.id)-scores.get(x.id)||Number(!!x.archived)-Number(!!y.archived) : UI.peopleF === 'debit' ? b[y.id]-b[x.id] : UI.peopleF === 'credit' ? b[x.id]-b[y.id] : 0)||faCmp(x.name,y.name));
   const rp = rg.on ? Object.values(b).reduce((o, v) => { if (v > 0) o.receivable += v; else o.payable -= v; return o; }, { receivable: 0, payable: 0 }) : Core.receivablePayable(S);
   let h = can('balances') ? '<div class="stats">' + stat('جمع طلب‌های من' + (rg.on ? ' تا ' + fmtDate(rg.to || today()) : ''), fmt(rp.receivable), rp.receivable ? 'debit' : 'zero') + stat('جمع بدهی‌های من' + (rg.on ? ' تا ' + fmtDate(rg.to || today()) : ''), fmt(rp.payable), rp.payable ? 'credit' : 'zero') + '</div>' : '';
-  h += '<div class="toolbar ptools"><button class="btn blue sm" data-act="openImport" data-k="people">' + ico('file') + 'ورود فهرست با مانده</button><button class="btn ghost sm" data-act="bulkPeople">' + ico('listplus') + 'افزودن چند شخص</button></div>';
-  h += '<button class="btn ghost" data-act="go" data-h="#/archive">' + ico('archive') + 'بایگانی اشخاص (' + fa(S.people.filter(p=>p.archived).length) + ')</button>';
+  h += '<details class="people90"><summary>افزودن گروهی و بایگانی اشخاص</summary><div class="toolbar ptools"><button class="btn blue sm" data-act="openImport" data-k="people">' + ico('file') + 'ورود فهرست با مانده</button><button class="btn ghost sm" data-act="bulkPeople">' + ico('listplus') + 'افزودن چند شخص</button></div>';
+  h += '<button class="btn ghost" data-act="go" data-h="#/archive">' + ico('archive') + 'بایگانی اشخاص (' + fa(S.people.filter(p=>p.archived).length) + ')</button></details>';
   h += sbox('people-q', 'peopleQ', 'جستجوی نام یا تلفن…', UI.peopleQ) + (searching ? '<p class="hint">جستجو در همه اشخاص، شامل بایگانی؛ فیلترهای مانده و تاریخ موقتاً اعمال نمی‌شوند.</p>' : rangeBar('people')) + (rg.on ? '<p class="hint">' + fa(list.length) + ' شخص در این بازه حساب داشته‌اند؛ مانده‌ها تا پایان بازه است.</p>' : '') + (searching ? '' : chips('peopleF', UI.peopleF, [['all', 'همه'], ['debit', 'طلب من'], ['credit', 'بدهی من'], ['zero', 'تسویه']]));
   h += list.length ? '<div class="card flush">' + list.slice(0, UI.limPeople).map(p => '<button class="row ui2-person-row" data-act="go" data-h="#/person/' + p.id + '"><i class="ui2-person-icon">' + ico('user') + '</i><span><b>' + esc(p.name) + (p.archived ? ' <small class="hint">(بایگانی‌شده)</small>' : '') + '</b><small>' + (mv && can('balances') ? 'گردش بازه: بدهکار ' + fmt(mv[p.id].dr) + ' · بستانکار ' + fmt(mv[p.id].cr) : (esc(p.phone) || '&nbsp;')) + '</small></span><span class="end">' + (can('balances') ? bal(b[p.id]) + '<small>' + (b[p.id] > 0 ? 'طلب من' : b[p.id] < 0 ? 'بدهی من' : 'تسویه') + '</small>' : '') + '</span></button>').join('') + '</div>' + moreBtn('limPeople', Math.min(UI.limPeople, list.length), list.length)
     : empty(ico('users'), q || UI.peopleF !== 'all' ? 'موردی پیدا نشد.' : 'هنوز شخصی ثبت نکرده‌اید.', q ? '' : '<button class="btn blue" data-act="addPerson">+ افزودن شخص</button>');
@@ -304,7 +307,11 @@ function transferForm(fromId, group) {
   });
   sh.q('#xf-a').onclick = () => pickList('از حساب', personItems(), v => { from = +v; sh.q('#xf-a').textContent = personName(from); Drafts.touch(sh.q('#xf')); });
   sh.q('#xf-b').onclick = () => pickList('به حساب', personItems(), v => { to = +v; sh.q('#xf-b').textContent = personName(to); Drafts.touch(sh.q('#xf')); });
-  const f = sh.q('#xf'); f.onsubmit = async e => { e.preventDefault(); const date = readDate(f, 'date'), amount = Core.parseMoney(f.amount.value); if (!date) return toast('تاریخ نامعتبر است.', true); if (!amount) return toast('مبلغ را درست وارد کنید.', true); if (ti) { if (await done(Core.editTransfer(S, group, { fromId: from, toId: to, amount, date, desc: f.desc.value }), 'حواله اصلاح شد.')) {transferDraft.clear();sh.close();} return; } if (!gate()) return; if (!(await smartGuardConfirm('transfer',{fromId:from,toId:to,amount,date,desc:f.desc.value}))) return; if (await done(Core.addTransfer(S, { fromId: from, toId: to, amount, date, desc: f.desc.value }), 'حواله ثبت شد.')) { bumpUsage(); transferDraft.clear(); sh.close(); } };
+  const f = sh.q('#xf'); UI90.transfer(f); f.onsubmit = async e => { e.preventDefault(); if(f.dataset.reviewing)return; f.dataset.reviewing='1';try{ const date = readDate(f, 'date'), amount = Core.parseMoney(f.amount.value); if (!date) return toast('تاریخ نامعتبر است.', true); if (!amount) return toast('مبلغ را درست وارد کنید.', true); if(!from||!to||from===to)return toast('دو شخص متفاوت انتخاب کنید.',true);
+  const review='از حساب '+personName(from)+'\nبه حساب '+personName(to)+'\n'+fmt(amount)+' '+UNIT()+' • '+fmtDate(date);
+  if(!await confirmBox(review,ti?'تأیید ویرایش حواله':'تأیید حواله'))return;
+  if(lockedNow||!f.isConnected||date!==readDate(f,'date')||amount!==Core.parseMoney(f.amount.value))return;
+  if (ti) { if (await done(Core.editTransfer(S, group, { fromId: from, toId: to, amount, date, desc: f.desc.value }), 'حواله اصلاح شد.')) {transferDraft.clear();sh.close();} return; } if (!gate()) return; if (!(await smartGuardConfirm('transfer',{fromId:from,toId:to,amount,date,desc:f.desc.value}))) return; if (await done(Core.addTransfer(S, { fromId: from, toId: to, amount, date, desc: f.desc.value }), 'حواله ثبت شد.')) { bumpUsage(); transferDraft.clear(); sh.close(); } }finally{delete f.dataset.reviewing} };
 }
 function txOpen(id) {
   const t = Core.byId(S.tx, id); if (!t) return;
@@ -393,6 +400,7 @@ function quickPurchaseId(){
   return can('purchase') ? Number(/^#\/new\/sale\/from-(\d+)$/.exec(location.hash)?.[1]||0) : 0;
 }
 function invoiceDraftKey(type,ed) {
+  if(!ed&&type==='sale'&&UI90.productId())return 'invoice:stock:'+UI90.productId();
   if(!ed&&type==='sale'&&quickPurchaseId())return 'invoice:quick:'+quickPurchaseId();
   return ed ? 'invoice:edit:' + ed.id : 'invoice:' + type; }
 
@@ -534,7 +542,7 @@ function invoiceRowNote(row, fields = invoiceSerialFields(row).filter(field => !
 function addRow() {
   const rows = $('#rows'), d = document.createElement('div'); d.className = 'it-row'; d.dataset.pid = '';
   d.innerHTML = '<button type="button" class="inp pick" data-act="pickProd">' + ($('#nf').type.value === 'sale_return' ? 'انتخاب کالای فروخته‌شده…' : 'انتخاب کالا…') + '</button><small class="hint stk"></small><div class="g3"><label><span>تعداد</span><input class="inp ltr" name="qty" inputmode="decimal" value="' + fa(1) + '"></label><label><span>قیمت واحد</span><input class="inp ltr" name="price" data-money inputmode="numeric" placeholder="۰"></label><label><span>جمع</span><b class="lt">۰</b></label></div><button type="button" class="btn ghost sm snpick" data-act="pickSerial" hidden></button><section class="invoice-serials" hidden><div class="invoice-serial-progress hint"></div><div class="invoice-serial-slots"></div></section><details class="invoice-line-note"><summary>توضیحات یا سریال قلم</summary><label class="fld sn"><span>توضیحات / سریال</span><input class="inp" name="sn" dir="auto" placeholder="مثلاً سریال دستگاه" autocomplete="off"></label></details><small class="rw"></small><button type="button" class="rm" data-act="rmRow" aria-label="حذف قلم">✕</button>';
-  rows.appendChild(d); enhanceMoney(d);
+  rows.appendChild(d); enhanceMoney(d); UI90.step(d);
 }
 function readInvoice() {
   const f = $('#nf'); const items = []; let bad = null, badField;
@@ -578,7 +586,7 @@ function calcInvoice() {
   $$('.it-row', f).forEach((r, i) => { const it = rd.items[i]; const t = (it.qty > 0 && it.price >= 0) ? Math.round(it.qty * it.price) : 0; sub += t; $('.lt', r).textContent = fmt(t); });
   const disc = isNaN(rd.discount) ? 0 : Math.min(rd.discount, sub), vat = f.vat && f.vat.checked ? Math.round((sub - disc) * (+f.vr.value || 0) / 100) : 0, tot = sub - disc + vat, paid = isNaN(rd.paid) ? 0 : rd.paid;
   $('#s-sub').textContent = fmt(sub); $('#s-vat').textContent = fmt(vat); $('#s-vatbox').hidden = !vat; $('#s-tot').textContent = fmt(tot) + ' ' + UNIT(); $('#s-rem').textContent = fmt(tot - paid);
-  f.dataset.total = tot; ui2UpdateTotal(f);
+  f.dataset.total = tot; ui2UpdateTotal(f); UI90.paint(f,paid,tot);
   $('#invoice-meta-value', f).textContent = f.date.value + ' · شماره ' + fa(f.no.value);
   const paymentText = isNaN(rd.paid) ? 'مبلغ نامعتبر' : !paid ? 'بدون تسویه' : paid === tot ? 'تسویه کامل' : 'مانده ' + fmt(tot - paid) + ' ' + UNIT();
   $('#invoice-pay-value', f).textContent = paymentText;
@@ -730,16 +738,22 @@ function pageProducts() {
     (!d.kind.startsWith('invoice:purchase') || can('purchase')) && (!d.kind.startsWith('invoice:edit:') || can('edit')));
   if(backInvoice) h = '<button type="button" class="btn green draft-return" data-act="resumeDraft" data-k="' + esc(backInvoice.kind) + '">' + ico('restore') + 'بازگشت به فاکتور نیمه‌تمام</button>' + h;
   h += '<div class="toolbar ptools"><button class="btn blue sm" data-act="bulkProducts">' + ico('listplus') + 'افزودن چند کالا</button><button class="btn ghost sm" data-act="scanProd">' + ico('scan') + 'اسکن</button><button class="btn ghost sm" data-act="labelsAll">' + ico('qr') + 'برچسب</button><button class="btn ghost sm" data-act="go" data-h="#/stock">' + ico('up') + 'تحلیل انبار</button><button class="btn ghost sm" data-act="whTools">' + ico('archive') + 'پشتیبان و حذف</button><button class="btn ghost sm" data-act="openImport" data-k="stock">' + ico('file') + 'ورود موجودی اول دوره</button></div>';
+  if(!pmv&&!UI.prodQ&&can('purchase')&&can('warehouse')){
+    const available=new Map(inS.map(x=>[x.product.id,x.product]));
+    const ids=recentSaleProducts(id=>({available:available.has(id)?1:0}),6);
+    if(ids.length)h+='<details class="people90"><summary>فروش از آخرین خریدها</summary>'+ids.map(id=>'<button class="row" data-act="stockSale90" data-id="'+id+'">'+esc(available.get(id).name)+'</button>').join('')+'</details>';
+  }
+  h+='<button type="button" class="q90" data-act="addProduct">＋ کالای جدید</button>';
   h += sbox('prod-q', 'prodQ', 'جستجوی کالا یا دسته…', UI.prodQ) + rangeBar('prod') + (pmv ? '<p class="hint">' + fa(st.length) + ' کالا در این بازه گردش داشته است.</p>' : '') + stockSwitch(only ? fa(inS.length) + ' کالا موجود · جمع ' + Core.fmtQty(Math.round(inS.reduce((t, x) => t + x.stock, 0) * 1000) / 1000) + ' عدد' : fa(inS.length) + ' کالا از ' + fa(all.length) + ' موجودی دارد') + (cats.length ? catChips(cats, UI.prodCat || '', only ? inS.length : all.length) : '') + sortSel('prodSort', PS, PROD_SORT.filter(x => x[0] !== 'value_desc' || can('cost')));
   if (st.length) {
     let last = null, rows = '';
     st.slice(0, UI.limProd).forEach(x => {
       if (!UI.prodCat && PS === 'cat' && !UI.prodQ.trim() && x.cat !== last) { last = x.cat; rows += '<div class="grp">' + esc(x.cat) + '</div>'; }
-      rows += '<button class="row" data-act="prodOpen" data-id="' + x.product.id + '"><span><b>' + esc(x.product.name) + '</b><small>' + (pmv ? 'در بازه: فروش ' + Core.fmtQty(pmv[x.product.id].sold) + ' · خرید ' + Core.fmtQty(pmv[x.product.id].bought) + (pmv[x.product.id].adj ? ' · تعدیل ' + Core.fmtQty(pmv[x.product.id].adj) : '') : (x.product.sku ? esc(x.product.sku) + ' · ' : '') + (can('cost') ? 'میانگین خرید: ' + fmt(x.avg) : 'قیمت فروش: ' + fmt(x.product.salePrice))) + '</small></span><span class="end"><em class="' + (x.low ? 'debit' : '') + '">' + Core.fmtQty(x.stock) + ' ' + esc(x.product.unit) + '</em>' + (can('cost') ? '<small>' + fmt(x.value) + '</small>' : '') + '</span></button>';
+      rows += '<div class="stock90">'+'<button class="row" data-act="prodOpen" data-id="' + x.product.id + '"><span><b>' + esc(x.product.name) + '</b><small>' + (pmv ? 'در بازه: فروش ' + Core.fmtQty(pmv[x.product.id].sold) + ' · خرید ' + Core.fmtQty(pmv[x.product.id].bought) + (pmv[x.product.id].adj ? ' · تعدیل ' + Core.fmtQty(pmv[x.product.id].adj) : '') : (x.product.sku ? esc(x.product.sku) + ' · ' : '') + (can('cost') ? 'میانگین خرید: ' + fmt(x.avg) : 'قیمت فروش: ' + fmt(x.product.salePrice))) + '</small></span><span class="end"><em class="' + (x.low ? 'debit' : '') + '">' + Core.fmtQty(x.stock) + ' ' + esc(x.product.unit) + '</em>' + (can('cost') ? '<small>' + fmt(x.value) + '</small>' : '') + '</span></button>'+(x.stock>0&&can('warehouse')?'<button type="button" class="q90" data-act="stockSale90" data-id="'+x.product.id+'">فروش</button>':'')+'</div>';
     });
     h += '<div class="card flush">' + rows + '</div>' + moreBtn('limProd', Math.min(UI.limProd, st.length), st.length);
   } else h += empty(ico('package'), all.length ? (only ? 'کالای موجودی‌داری پیدا نشد.' : 'موردی پیدا نشد.') : 'کالایی ثبت نشده است.', all.length ? '' : '<div class="row2"><button class="btn blue" data-act="addProduct">+ افزودن کالا</button><button class="btn ghost" data-act="prodImport">' + ico('folder') + 'ورود از فایل</button></div>');
-  return { title: 'انبار و کالاها', html: h, fab: ['addProduct', '+'] };
+  return { title: 'انبار و کالاها', html: h };
 }
 function productForm(p, o) {
   o = o || {};
@@ -1028,7 +1042,7 @@ function pageSettings(section) {
   if (isAdmin()) h += '<div class="card"><div class="ch">' + ico('star') + 'نسخه برنامه</div>' + (licOk ? '<p class="hint">' + ico('check') + licStatus() + '</p>' : licExpired() ? '<p class="hint debit">' + licStatus() + '</p>' : '<p class="hint">نسخه رایگان: ' + fa(Math.min(usedDocs(), License.FREE_LIMIT)) + ' از ' + fa(License.FREE_LIMIT) + ' فاکتور و سند استفاده شده (' + fa(left) + ' باقی‌مانده).</p>') + '<p class="hint">هزینه اشتراک سالانه: '+esc(License.PRICE_TEXT)+'</p><button class="btn ' + (licOk ? 'ghost' : 'blue') + '" data-act="activate">' + (licOk ? 'جزئیات نسخه نامحدود' : ico('star') + 'فعال‌سازی نسخه نامحدود') + '</button></div>';
   next('license','اشتراک و نسخه برنامه','star','فعال‌سازی و وضعیت مجوز');
   const errN = diagLoad().length;
-  h += '<div class="card"><div class="ch">' + ico('wrench') + 'گزارش خطا</div><p class="hint">اگر برنامه درست کار نکرد یا بسته شد، این گزارش را برای پشتیبانی بفرستید. فقط اطلاعات فنی (نسخه، گوشی، متن خطا) فرستاده می‌شود؛ نام اشخاص و مبالغ در آن نیست.</p><p class="hint">خطاهای ثبت‌شده: <b>' + fa(errN) + '</b></p><div class="row2"><button class="btn green" data-act="reportWa">ارسال در واتساپ</button><button class="btn ghost" data-act="reportShare">کپی / ارسال</button></div>' + (errN ? '<button class="lnk center" data-act="reportClear">پاک‌کردن خطاهای ثبت‌شده</button>' : '') + '</div>';
+  h += '<div class="card"><div class="ch">' + ico('wrench') + 'گزارش خطا</div><p class="hint">اگر برنامه درست کار نکرد یا بسته شد، این گزارش را برای پشتیبانی بفرستید. فقط اطلاعات فنی (نسخه، گوشی، متن خطا) فرستاده می‌شود؛ نام اشخاص و مبالغ در آن نیست.</p><p class="hint">خطاهای ثبت‌شده: <b>' + fa(errN) + '</b></p><div class="row2"><button class="btn green" data-act="reportCopy">کپی خلاصه خطا</button><button class="btn ghost" data-act="reportShare">کپی / ارسال</button></div>' + (errN ? '<button class="lnk center" data-act="reportClear">پاک‌کردن خطاهای ثبت‌شده</button>' : '') + '</div>';
   h += '<div class="card"><div class="ch">' + ico('search') + 'بررسی سلامت اطلاعات</div><p class="hint">صحت ارتباط تراکنش‌ها، فاکتورها و موجودی انبار را بررسی می‌کند.</p><button class="btn ghost" data-act="audit">اجرای بررسی</button></div>';
   next('diagnostics','سلامت اطلاعات و گزارش خطا','wrench','بررسی و پشتیبانی فنی');
   if (isAdmin()) h += '<div class="card"><div class="ch">' + ico('eraser') + 'خام کردن اطلاعات</div><p class="hint">فاکتورها، ورود کالا به انبار، دریافت و پرداخت‌ها، هزینه‌ها یا چک‌ها را پاک می‌کند تا از نو شروع کنید. <b>اشخاص و کالاها (نام، تلفن، قیمت، بارکد) پاک نمی‌شوند.</b></p><button class="btn ghost red" data-act="resetData">خام کردن اطلاعات…</button></div>';
@@ -1144,6 +1158,7 @@ const actions = {
   clrQ: d => { const lim = { archiveQ: ['limArchive',150], moreQ: ['limMore',150], peopleQ: ['limPeople', 150], invQ: ['limInv', 100], prodQ: ['limProd', 100], docQ: ['limDoc', 60], expenseQ: ['limExp', 150], chqQ: ['limChq', 150], acctQ: ['limAcct', 150] }[d.k]; if (!lim) return; UI[d.k] = ''; UI[lim[0]] = lim[1]; clearTimeout(searchT); const i0 = $('#' + d.id); if (i0) {i0.value = '';ui43SearchClear(i0);} render({ keepId: d.id }); const i = $('#' + d.id); if (i) i.focus(); },
   shareStmt: d => shareText(Core.statementText(S, +d.p, UI.stmtFrom, UI.stmtTo)),
   csvStmt: async d => { const L = Core.ledger(S, +d.p, UI.stmtFrom, UI.stmtTo); await exportFile('statement-' + stamp() + '.csv', csvFile([['تاریخ', 'شرح', 'اضافه (' + UNIT() + ')', 'کم (' + UNIT() + ')', 'مانده (' + UNIT() + ')']].concat(L.rows.map(r => [Core.isoToJalali(r.tx.date), r.tx.desc, r.debit ? Core.shown(r.debit) : '', r.credit ? Core.shown(r.credit) : '', Core.shown(r.balance)]))), 'text/csv'); },
+  stockSale90:d=>{if(can('warehouse')&&gate()&&Core.byId(S.products,+d.id))goHash('#/new/sale/stock-'+Number(d.id));},
   newInv: d => { if (!gate()) return; const q = d.p ? '?p=' + d.p : ''; const h = '#/new/' + (d.t || 'sale') + q; goHash(h); },
   invStockPause: () => { const f=$('#nf'); if(f) Drafts.saved(f); goHash('#/products'); },
   discardDraft: async d => { const k=String(d.k||''); if(!Drafts.get(k))return; if(!(await confirmBox('پیش‌نویس ثبت‌نشده حذف شود؟ این کار هیچ سند قطعی یا موجودی انبار را تغییر نمی‌دهد.','حذف پیش‌نویس',true)))return; Drafts.discard(k); render(); toast('پیش‌نویس حذف شد.'); },
@@ -1158,6 +1173,7 @@ const actions = {
   resumeDraft: d => {
     const k=String(d.k||''), data=Drafts.get(k); if(!data)return toast('این پیش‌نویس دیگر موجود نیست.',true);
     if(/^invoice:quick:\d+$/.test(k)&&can('purchase'))return goHash('#/new/sale/from-'+k.split(':')[2]);
+    if(/^invoice:stock:\d+$/.test(k)&&can('warehouse'))return goHash('#/new/sale/stock-'+k.split(':')[2]);
     if(k.startsWith('invoice:edit:')){const id=+k.split(':').pop();if(!can('edit')||!Core.byId(S.invoices,id)) return toast('ویرایش فاکتور مجاز نیست.',true); return goHash('#/edit/'+id);}
     if(k.startsWith('invoice:')){const t=k.slice(8);if(!Core.TYPE_FA[t])return;if((t==='purchase'||t==='purchase_return')&&!can('purchase'))return;return goHash('#/new/'+t);}
     if(k==='person:new'){if(can('people'))return personForm(); return;}
@@ -1226,7 +1242,7 @@ const actions = {
   },
   activate: () => paywall(),
   copyDev: async () => { const c = await myDeviceCode(); try { await navigator.clipboard.writeText(c); toast('کد دستگاه کپی شد.'); } catch (e) { shareText(c); } },
-  reportWa: async () => { diagWhatsApp(await diagReport()); try { localStorage.setItem('fq_err_seen', String(diagLoad().length)); } catch (e) { /* ignore */ } },
+  reportCopy: async () => { try { await navigator.clipboard.writeText(await diagReport());toast("گزارش کپی شد."); }catch(e){return alert(await diagReport())} try { localStorage.setItem('fq_err_seen', String(diagLoad().length)); } catch (e) { /* ignore */ } },
   reportShare: async () => shareText(await diagReport(), 'گزارش خطا'),
   errSeen: () => { try { localStorage.setItem('fq_err_seen', String(diagLoad().length)); } catch (e) { /* ignore */ } render(); },
   reportClear: async () => { if (await confirmBox('خطاهای ثبت‌شده پاک شود؟', 'پاک کن')) { diagClear(); try { localStorage.setItem('fq_err_seen', '0'); } catch (e) { /* ignore */ } render(); } },
@@ -1296,7 +1312,7 @@ function render(opt) {
   // Persist before computing the destination screen so Home/Stock shortcuts see the draft immediately.
   if (!(opt && opt.keepId)) Drafts.flushPage();
   const hash = (location.hash || '#/home').split('?')[0]; const [, page, arg] = hash.split('/'); const fn = routes[page] || routes.home;
-  let res; try { res = routeAllowed(page) ? fn(arg) : { title: 'دسترسی محدود', html: empty(ico('lock'), 'برای دیدن این بخش اجازه ندارید. از مدیر برنامه بخواهید.', backTo('#/home')), back: '#/home' }; } catch (e) { console.error(e); diagLog('render', e.message, e.stack, hash); res = { title: 'خطا', html: '<div class="card"><b class="debit">خطای برنامه</b><p class="hint">' + esc(e.message) + '</p><p class="hint">لطفاً گزارش خطا را بفرستید تا برطرف شود. اطلاعات شما سالم است.</p><button class="btn green" data-act="reportWa">ارسال گزارش در واتساپ</button><button class="btn blue" data-act="go" data-h="#/home">بازگشت به خانه</button></div>' }; }
+  let res; try { res = routeAllowed(page) ? fn(arg) : { title: 'دسترسی محدود', html: empty(ico('lock'), 'برای دیدن این بخش اجازه ندارید. از مدیر برنامه بخواهید.', backTo('#/home')), back: '#/home' }; } catch (e) { console.error(e); diagLog('render', e.message, e.stack, hash); res = { title: 'خطا', html: '<div class="card"><b class="debit">خطای برنامه</b><p class="hint">' + esc(e.message) + '</p><p class="hint">لطفاً گزارش خطا را بفرستید تا برطرف شود. اطلاعات شما سالم است.</p><button class="btn green" data-act="reportCopy">کپی خلاصه خطا</button><button class="btn blue" data-act="go" data-h="#/home">بازگشت به خانه</button></div>' }; }
   const main = $('#main'), keep = main.scrollTop, same = lastRoute === hash; if (!(opt && opt.keepId && softSwap(main, res.html, opt.keepId))) main.innerHTML = res.html; main.scrollTop = same ? keep : 0; lastRoute = hash; lastFull = location.hash || '#/home';
   $('#title').textContent = res.title; const bk = $('#back'); bk.hidden = !res.back; bk.dataset.h = res.back || '';
   $$('.nav [data-nav]').forEach(b => {
@@ -1311,7 +1327,7 @@ function render(opt) {
   $$('#main [data-act]').forEach(el => { if (!featAllowed(el) || !actAllowed(el)) el.remove(); }); if (res.fab && !featAllowed(fab)) fab.hidden = true;
   main.dataset.page = routeAllowed(page) ? page : 'restricted';
   if (res.mount) res.mount();
-  ui2Mount(main, page); Work87.mount(main,page);
+  ui2Mount(main, page); Work87.mount(main,page); UI90.mount(main,page);
   if(typeof paintUpdateNotice==='function')paintUpdateNotice();
   if(typeof refreshSearchViewport==='function')refreshSearchViewport();
 }
